@@ -128,6 +128,18 @@ namespace Cut
             string extra = pos.Count > 2 ? pos[2] : null;
             switch (cmd)
             {
+                case "pen":
+                    try
+                    {
+                        using (var form = new MainForm(new Settings { ReadOnly = true, AutoCopy = false, Delay = 10 }))
+                            form.CheckPen(Demo(1400, 860), outPath, flags.Contains("--compact"));
+                        return 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        File.WriteAllText(outPath + ".error.txt", ex.ToString());
+                        return 1;
+                    }
                 case "clip":
                     using (var b = Demo(321, 123))
                     {
@@ -307,6 +319,210 @@ namespace Cut
                 }
             }
             return b;
+        }
+    }
+
+    internal sealed partial class MainForm
+    {
+        static void Check(bool ok, string message)
+        {
+            if (!ok) throw new InvalidOperationException(message);
+        }
+
+        void ClickTool(Cmd cmd, int index = 0)
+        {
+            var b = buttons.Find(x => x.Cmd == cmd && x.ColorIndex == index);
+            Check(b.Enabled && !b.Bounds.IsEmpty, "Unavailable: " + cmd);
+            var e = new MouseEventArgs(MouseButtons.Left, 1, b.Bounds.X + b.Bounds.Width / 2,
+                                      b.Bounds.Y + b.Bounds.Height / 2, 0);
+            OnMouseDown(e);
+            OnMouseUp(e);
+        }
+
+        void CheckLayout()
+        {
+            int right = 0;
+            foreach (var b in buttons.Where(x => !x.Bounds.IsEmpty).OrderBy(x => x.Bounds.Left))
+            {
+                Check(b.Bounds.Left >= right && b.Bounds.Right <= ClientSize.Width, "Overlap: " + b.Cmd);
+                right = b.Bounds.Right;
+            }
+        }
+
+        void SaveTestView(string path)
+        {
+            using (var view = new Bitmap(ClientSize.Width, ClientSize.Height))
+            {
+                using (var g = Graphics.FromImage(view)) OnPaint(new PaintEventArgs(g, ClientRectangle));
+                view.Save(path, ImageFormat.Png);
+            }
+        }
+
+        internal void CheckPen(Bitmap demo, string path, bool compact)
+        {
+            IntPtr handle = Handle;
+            SetImage(demo);
+            foreach (int dpi in new[] { 96, 120, 144, 192 })
+            {
+                ApplyScale(dpi);
+                Size = MinimumSize;
+                CheckLayout();
+                foreach (int w in new[] { 575, 640, 710, 800 })
+                {
+                    ClientSize = new Size(S(w), S(380));
+                    CheckLayout();
+                    ClickTool(Cmd.Annotate);
+                    CheckLayout();
+                    ClickTool(Cmd.Done);
+                }
+                Size = MinimumSize;
+                ClickTool(Cmd.Annotate);
+                CheckLayout();
+                ClickTool(Cmd.Done);
+            }
+            ApplyScale((int)Native.GetDpiForWindow(handle));
+            Size = compact ? MinimumSize : new Size(S(840), S(580));
+            ClickTool(Cmd.Annotate);
+            Check(annotating && !ink.CanUndo && !ink.CanRedo, "New capture history");
+            var r = ImageRect();
+            int x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
+            var p = InkPoint(new Point(x, y), r);
+            int px = (int)p.X, py = (int)p.Y;
+            var original = image.GetPixel(px, py);
+            OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, x - 40, y, 0));
+            OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, x, y, 0));
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x + 40, y, 0));
+            Check(ink.CanUndo && !ink.Drawing && !dragCandidate, "Draw a line");
+            ClickTool(Cmd.Swatch, 3);
+            var dot = new MouseEventArgs(MouseButtons.Left, 1, x, y, 0);
+            OnMouseDown(dot);
+            OnMouseUp(dot);
+            Action<Color> checkPixel = expected => ink.Export(image, result =>
+            {
+                Check(result.Size == demo.Size, "Output dimensions");
+                Check(result.GetPixel(px, py).ToArgb() == expected.ToArgb(), "Expected " + expected);
+                Check(image.GetPixel(px, py) == original, "Original was modified");
+            });
+            checkPixel(PenColors[3]);
+            ClickTool(Cmd.Undo);
+            checkPixel(PenColors[0]);
+            ClickTool(Cmd.Redo);
+            checkPixel(PenColors[3]);
+            Message msg = new Message();
+            ProcessCmdKey(ref msg, Keys.Control | Keys.Z);
+            ProcessCmdKey(ref msg, Keys.Control | Keys.Z);
+            checkPixel(original);
+            ProcessCmdKey(ref msg, Keys.Control | Keys.Y);
+            checkPixel(PenColors[0]);
+            ClickTool(Cmd.Swatch, 0);
+            OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, x + 30, y - 9, 0));
+            OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, x + 40, y, 0));
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x + 30, y + 9, 0));
+            Check(!ink.CanRedo, "New stroke must discard redo");
+            using (var view = new Bitmap(ClientSize.Width, ClientSize.Height))
+            {
+                using (var g = Graphics.FromImage(view)) OnPaint(new PaintEventArgs(g, ClientRectangle));
+                Check(view.GetPixel(x, y).ToArgb() == PenColors[0].ToArgb(), "Scaled preview");
+                view.Save(path, ImageFormat.Png);
+            }
+            ProcessCmdKey(ref msg, Keys.Escape);
+            Check(!annotating && ink.CanUndo, "Done must retain ink");
+            SaveTestView(path + ".main.png");
+            using (var dialog = new ResizeDialog(image.Size, theme, s, uiFont))
+            {
+                var fields = dialog.Controls.OfType<NumericUpDown>().ToArray();
+                fields[0].Value = 50;
+                Check(dialog.Plan.Output == new Size(700, 430), "Linked resize");
+                dialog.Controls.OfType<CheckBox>().Single().Checked = false;
+                fields[1].Value = 100;
+                Check(dialog.Plan.Output == new Size(700, 860), "Stretch");
+                fields[2].Value = -10;
+                Check(dialog.Plan.Output.Width > 700, "Skew");
+                IntPtr dialogHandle = dialog.Handle;
+                foreach (Control control in dialog.Controls)
+                {
+                    IntPtr child = control.Handle;
+                    foreach (Control sub in control.Controls) { IntPtr subHandle = sub.Handle; }
+                }
+                using (var view = new Bitmap(dialog.Width, dialog.Height))
+                {
+                    dialog.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
+                    view.Save(path + ".resize.png", ImageFormat.Png);
+                }
+            }
+            Size = new Size(S(730), S(480));
+            checkPixel(PenColors[0]);
+            ProcessCmdKey(ref msg, Keys.C);
+            Check(cropping && !Gfx.HasArea(crop), "Start crop");
+            CheckLayout();
+            ProcessCmdKey(ref msg, Keys.Escape);
+            Check(!cropping && image == demo, "Cancel crop");
+            StartCrop();
+            r = ImageRect();
+            int left = r.Left + r.Width / 5, top = r.Top + r.Height / 5;
+            int right = r.Right - r.Width / 5, bottom = r.Bottom - r.Height / 5;
+            OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, right, bottom, 0));
+            OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, left, top, 0));
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, left, top, 0));
+            Check(crop.Contains(px, py) && crop.Width < image.Width && crop.Height < image.Height, "Reverse crop");
+            int oldWidth = crop.Width;
+            BeginCropDrag(new Point(right, bottom));
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, right + 7, bottom, 0));
+            Check(crop.Width > oldWidth, "Resize selection");
+            SaveTestView(path + ".crop.png");
+            Rectangle selection = crop;
+            ClickTool(Cmd.ApplyCrop);
+            Check(!cropping && image.Size == selection.Size, "Apply crop");
+            int cx = px - selection.X, cy = py - selection.Y;
+            Check(image.GetPixel(cx, cy).ToArgb() == PenColors[0].ToArgb(), "Ink included in crop");
+            StepEdit(false);
+            Check(image == demo && ink.CanUndo, "Undo crop");
+            StepEdit(false);
+            Check(ink.CanRedo, "Undo stroke after crop");
+            StepEdit(true);
+            StepEdit(true);
+            Check(image.Size == selection.Size, "Redo crop after ink");
+            Rotate(RotateFlipType.Rotate90FlipNone);
+            Check(image.Size == new Size(selection.Height, selection.Width) &&
+                  image.GetPixel(selection.Height - 1 - cy, cx).ToArgb() == PenColors[0].ToArgb(), "Rotate right");
+            Rotate(RotateFlipType.Rotate270FlipNone);
+            Rotate(RotateFlipType.RotateNoneFlipX);
+            Rotate(RotateFlipType.RotateNoneFlipY);
+            Check(image.GetPixel(image.Width - cx - 1, image.Height - cy - 1).ToArgb() == PenColors[0].ToArgb(), "Flip both");
+            StepEdit(false);
+            StepEdit(false);
+            var plan = new ResizePlan(image.Size, 120, 80, 0, 0);
+            Transform(plan.Render);
+            Check(!edits.CanRedo && image.Size == plan.Output && image.GetPixel((int)(cx * 1.2), (int)(cy * 0.8)).R > 180,
+                  "Stretch after undo");
+            var skew = new ResizePlan(image.Size, 100, 100, -30, 15);
+            Transform(skew.Render);
+            Check(image.Size == skew.Output && image.GetPixel(0, 0).ToArgb() == Color.White.ToArgb(), "Skew bounds");
+            Check(!new ResizePlan(new Size(3840, 2160), 1000, 1000, 0, 0).Valid, "Reject excessive allocation");
+            StepEdit(false);
+            ToggleAnnotation();
+            r = ImageRect();
+            var mark = new MouseEventArgs(MouseButtons.Left, 1, r.Left + 4, r.Top + 4, 0);
+            OnMouseDown(mark);
+            OnMouseUp(mark);
+            Check(!edits.CanRedo, "New stroke must discard redo transforms");
+            foreach (string ext in new[] { ".png", ".jpg", ".bmp" })
+            {
+                string temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ext);
+                try
+                {
+                    ink.Export(image, b => ImageIO.Save(b, temp));
+                    using (var saved = new Bitmap(temp))
+                    {
+                        var center = InkPoint(mark.Location, r);
+                        var pixel = saved.GetPixel((int)center.X, (int)center.Y);
+                        Check(saved.Size == image.Size && pixel.R > pixel.G + 60, "Edited export " + ext);
+                    }
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+            SetImage(new Bitmap(160, 80));
+            Check(!annotating && !edits.CanUndo && !edits.CanRedo, "Reset on new capture");
         }
     }
 }

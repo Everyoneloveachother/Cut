@@ -5,8 +5,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Cut")]
 [assembly: System.Reflection.AssemblyProduct("Cut")]
 [assembly: System.Reflection.AssemblyDescription("Capture a part of your screen")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace Cut
 {
