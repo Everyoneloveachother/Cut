@@ -5,6 +5,8 @@ using System.Drawing.Drawing2D;
 
 namespace Cut
 {
+    internal enum DrawingTool { Pen, Arrow, Line, Rectangle, Curve, Text, Picker }
+
     // Keep strokes in capture coordinates. Undo and redo move a cursor through
     // the strokes without storing a screenshot for every edit.
     internal sealed class Ink : IDisposable
@@ -12,12 +14,25 @@ namespace Cut
         sealed class Stroke
         {
             public readonly GraphicsPath Path = new GraphicsPath();
-            public PointF Last;
+            public PointF Start, Last;
+            public DrawingTool Tool;
+            public string Text;
             public Color Color;
             public float Width;
 
             public void Draw(Graphics g)
             {
+                if (Tool == DrawingTool.Text)
+                {
+                    using (var brush = new SolidBrush(Color))
+                    using (var font = new Font(Theme.UiSemibold, Width, GraphicsUnit.Pixel))
+                    using (var format = new StringFormat(StringFormatFlags.NoWrap | StringFormatFlags.NoClip))
+                    {
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        g.DrawString(Text, font, brush, Start, format);
+                    }
+                    return;
+                }
                 if (Path.PointCount == 0)
                 {
                     using (var brush = new SolidBrush(Color))
@@ -28,6 +43,15 @@ namespace Cut
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
                     pen.LineJoin = LineJoin.Round;
+                    if (Tool == DrawingTool.Arrow)
+                    {
+                        using (var head = new AdjustableArrowCap(3.6f, 4.5f, true))
+                        {
+                            pen.CustomEndCap = head;
+                            g.DrawPath(pen, Path);
+                        }
+                        return;
+                    }
                     g.DrawPath(pen, Path);
                 }
             }
@@ -40,19 +64,53 @@ namespace Cut
         public bool CanUndo { get { return count > 0; } }
         public bool CanRedo { get { return count < strokes.Count; } }
 
-        public void Begin(PointF p, Color color, float width)
+        public void Begin(PointF p, Color color, float width, DrawingTool tool, string text)
         {
             ForgetRedo();
-            active = new Stroke { Last = p, Color = color, Width = width };
+            active = new Stroke { Start = p, Last = p, Color = color, Width = width, Tool = tool, Text = text };
             strokes.Add(active);
             count++;
         }
 
-        public void Extend(PointF p)
+        public void Extend(PointF p, bool snap)
         {
             if (active == null || p == active.Last) return;
-            active.Path.AddLine(active.Last, p);
+            if (active.Tool == DrawingTool.Pen)
+            {
+                active.Path.AddLine(active.Last, p);
+                active.Last = p;
+                return;
+            }
+            PointF a = active.Start;
+            float dx = p.X - a.X, dy = p.Y - a.Y;
+            if (snap)
+            {
+                if (active.Tool == DrawingTool.Rectangle)
+                {
+                    float side = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                    dx = dx < 0 ? -side : side;
+                    dy = dy < 0 ? -side : side;
+                }
+                else if (Math.Abs(dx) > 2.4142f * Math.Abs(dy)) dy = 0;
+                else if (Math.Abs(dy) > 2.4142f * Math.Abs(dx)) dx = 0;
+                else dy = Math.Sign(dy) * Math.Abs(dx);
+                p = new PointF(a.X + dx, a.Y + dy);
+            }
+            active.Path.Reset();
+            if (active.Tool == DrawingTool.Rectangle && dx != 0 && dy != 0)
+                active.Path.AddRectangle(new RectangleF(Math.Min(a.X, p.X), Math.Min(a.Y, p.Y), Math.Abs(dx), Math.Abs(dy)));
+            else if (a != p) active.Path.AddLine(a, p);
             active.Last = p;
+        }
+
+        // Bend the line through the cursor while keeping both endpoints fixed.
+        public void Bend(PointF p)
+        {
+            if (active == null || active.Tool != DrawingTool.Curve) return;
+            PointF a = active.Start, b = active.Last;
+            var control = new PointF((8*p.X - a.X - b.X) / 6, (8*p.Y - a.Y - b.Y) / 6);
+            active.Path.Reset();
+            active.Path.AddBezier(a, control, control, b);
         }
 
         public void End() { active = null; }
@@ -96,6 +154,18 @@ namespace Cut
                 using (var g = Graphics.FromImage(result))
                     Draw(g, original.Size, new Rectangle(Point.Empty, original.Size));
                 write(result);
+            }
+        }
+
+        public Color Sample(Bitmap original, int x, int y)
+        {
+            if (count == 0) return original.GetPixel(x, y);
+            using (var pixel = new Bitmap(1, 1))
+            {
+                pixel.SetPixel(0, 0, original.GetPixel(x, y));
+                using (var g = Graphics.FromImage(pixel))
+                    Draw(g, original.Size, new Rectangle(-x, -y, original.Width, original.Height));
+                return pixel.GetPixel(0, 0);
             }
         }
 

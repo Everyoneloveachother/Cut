@@ -48,6 +48,12 @@ namespace Cut
             base.OnRenderItemText(e);
         }
 
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = T.SubText;
+            base.OnRenderArrow(e);
+        }
+
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             TextRenderer.DrawText(e.Graphics, "", checkFont, e.ImageRectangle, T.Text, Gfx.Center);

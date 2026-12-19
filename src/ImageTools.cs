@@ -16,6 +16,7 @@ namespace Cut
                 return;
             }
             DropPreview();
+            ResetZoom();
             EditChanged();
             if (settings.AutoCopy) CopyImage();
         }
@@ -47,6 +48,7 @@ namespace Cut
         {
             if (capturing || image == null || annotating || cropping) return;
             dragCandidate = false;
+            ResetZoom();
             DismissToast();
             SetHot(null);
             crop = Rectangle.Empty;

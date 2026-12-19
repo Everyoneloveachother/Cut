@@ -13,7 +13,9 @@ namespace Cut
     /// </summary>
     internal sealed class CaptureOverlay : Form
     {
-        const string HintText = "Drag to select an area   ·   Click to capture a window   ·   Esc to cancel";
+        public bool Quick;
+        string HintText { get { return Quick ? "Drag to copy   ·   Click to copy a window   ·   Esc for editor" :
+            "Drag to select an area   ·   Click to capture a window   ·   Esc to cancel"; } }
 
         readonly Bitmap shot;
         readonly List<Rectangle> windows = new List<Rectangle>();

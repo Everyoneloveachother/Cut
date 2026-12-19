@@ -128,6 +128,19 @@ namespace Cut
             string extra = pos.Count > 2 ? pos[2] : null;
             switch (cmd)
             {
+                case "editor":
+                    try
+                    {
+                        using (var form = new MainForm(new Settings { ReadOnly = true, AutoCopy = false }))
+                            form.CheckEditor(outPath);
+                        MainForm.CheckQuickLaunch();
+                        return 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        File.WriteAllText(outPath + ".error.txt", ex.ToString());
+                        return 1;
+                    }
                 case "pen":
                     try
                     {
@@ -331,7 +344,8 @@ namespace Cut
 
         void ClickTool(Cmd cmd, int index = 0)
         {
-            var b = buttons.Find(x => x.Cmd == cmd && x.ColorIndex == index);
+            if (cmd == Cmd.Swatch) { ChooseColor(index); return; }
+            var b = buttons.Find(x => x.Cmd == cmd);
             Check(b.Enabled && !b.Bounds.IsEmpty, "Unavailable: " + cmd);
             var e = new MouseEventArgs(MouseButtons.Left, 1, b.Bounds.X + b.Bounds.Width / 2,
                                       b.Bounds.Y + b.Bounds.Height / 2, 0);
@@ -342,16 +356,17 @@ namespace Cut
         void CheckLayout()
         {
             int right = 0;
-            foreach (var b in buttons.Where(x => !x.Bounds.IsEmpty).OrderBy(x => x.Bounds.Left))
+            foreach (var b in buttons.Where(x => !x.Footer && !x.Bounds.IsEmpty).OrderBy(x => x.Bounds.Left))
             {
-                Check(b.Bounds.Left >= right && b.Bounds.Right <= ClientSize.Width, "Overlap: " + b.Cmd);
+                Check(b.Bounds.Left >= right && b.Bounds.Right <= ClientSize.Width,
+                    "Overlap: " + b.Cmd + " left=" + b.Bounds.Left + " previous=" + right + " width=" + ClientSize.Width + " scale=" + s);
                 right = b.Bounds.Right;
             }
         }
 
         void SaveTestView(string path)
         {
-            using (var view = new Bitmap(ClientSize.Width, ClientSize.Height))
+            using (var view = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format24bppRgb))
             {
                 using (var g = Graphics.FromImage(view)) OnPaint(new PaintEventArgs(g, ClientRectangle));
                 view.Save(path, ImageFormat.Png);
@@ -367,7 +382,7 @@ namespace Cut
                 ApplyScale(dpi);
                 Size = MinimumSize;
                 CheckLayout();
-                foreach (int w in new[] { 575, 640, 710, 800 })
+                foreach (int w in new[] { 560, 575, 602, 640, 665, 710, 746, 800 })
                 {
                     ClientSize = new Size(S(w), S(380));
                     CheckLayout();
@@ -419,7 +434,7 @@ namespace Cut
             OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, x + 40, y, 0));
             OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x + 30, y + 9, 0));
             Check(!ink.CanRedo, "New stroke must discard redo");
-            using (var view = new Bitmap(ClientSize.Width, ClientSize.Height))
+            using (var view = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format24bppRgb))
             {
                 using (var g = Graphics.FromImage(view)) OnPaint(new PaintEventArgs(g, ClientRectangle));
                 Check(view.GetPixel(x, y).ToArgb() == PenColors[0].ToArgb(), "Scaled preview");

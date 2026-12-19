@@ -78,21 +78,52 @@ namespace Cut
 
     internal static class ImageIO
     {
+        public static string AutoFolder
+        {
+            get
+            {
+                string photos = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                if (string.IsNullOrEmpty(photos)) throw new DirectoryNotFoundException("No Pictures folder is available.");
+                return Path.Combine(photos, "Screenshots", "Cut");
+            }
+        }
+
+        public static string SaveCapture(Bitmap image, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            string name = "Cut " + DateTime.Now.ToString("yyyy-MM-dd HHmmss.fff", System.Globalization.CultureInfo.InvariantCulture);
+            for (int i = 0; ; i++)
+            {
+                string path = Path.Combine(folder, name + (i == 0 ? "" : "-" + i) + ".png");
+                FileStream stream;
+                try { stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
+                catch (IOException) { if (File.Exists(path) && i < 100) continue; throw; }
+                try { using (stream) image.Save(stream, ImageFormat.Png); }
+                catch { try { File.Delete(path); } catch (IOException) { } throw; }
+                return path;
+            }
+        }
+
         /// <summary>
         /// Puts the image on the clipboard as both a bitmap and a PNG, and flushes it so it
         /// stays on the clipboard after Capture is closed.
         /// </summary>
+        public static DataObject ClipboardData(Bitmap image)
+        {
+            var data = new DataObject();
+            data.SetData(DataFormats.Bitmap, false, image);
+            var png = new MemoryStream();
+            image.Save(png, ImageFormat.Png);
+            png.Position = 0;
+            data.SetData("PNG", false, png);
+            return data;
+        }
+
         public static bool CopyToClipboard(Bitmap image)
         {
             try
             {
-                var data = new DataObject();
-                data.SetData(DataFormats.Bitmap, false, image);
-                var png = new MemoryStream();
-                image.Save(png, ImageFormat.Png);
-                png.Position = 0;
-                data.SetData("PNG", false, png);
-                Clipboard.SetDataObject(data, true, 10, 60);   // copy = true -> OleFlushClipboard
+                Clipboard.SetDataObject(ClipboardData(image), true, 10, 60);
                 return true;
             }
             catch (Exception)

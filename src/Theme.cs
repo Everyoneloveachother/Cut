@@ -29,9 +29,9 @@ namespace Cut
             var t = new Theme { Dark = dark };
             if (dark)
             {
-                t.Chrome = Rgb(0x20, 0x20, 0x20);
-                t.Canvas = Rgb(0x19, 0x19, 0x19);
-                t.Divider = Rgb(0x30, 0x30, 0x30);
+                t.Chrome = Rgb(0x21, 0x23, 0x27);
+                t.Canvas = Rgb(0x17, 0x19, 0x1D);
+                t.Divider = Rgb(0x37, 0x39, 0x3F);
                 t.Text = Color.White;
                 t.SubText = Rgb(0xB4, 0xB4, 0xB4);
                 t.Disabled = Rgb(0x60, 0x60, 0x60);
@@ -50,14 +50,14 @@ namespace Cut
             }
             else
             {
-                t.Chrome = Rgb(0xF3, 0xF3, 0xF3);
-                t.Canvas = Rgb(0xE8, 0xE8, 0xE8);
-                t.Divider = Rgb(0xDD, 0xDD, 0xDD);
-                t.Text = Rgb(0x1A, 0x1A, 0x1A);
-                t.SubText = Rgb(0x5E, 0x5E, 0x5E);
+                t.Chrome = Rgb(0xFD, 0xFD, 0xFE);
+                t.Canvas = Rgb(0xF1, 0xF3, 0xF6);
+                t.Divider = Rgb(0xDF, 0xE2, 0xE7);
+                t.Text = Rgb(0x20, 0x24, 0x2A);
+                t.SubText = Rgb(0x60, 0x68, 0x74);
                 t.Disabled = Rgb(0xA6, 0xA6, 0xA6);
-                t.Hover = Rgb(0xE6, 0xE6, 0xE6);
-                t.Pressed = Rgb(0xDD, 0xDD, 0xDD);
+                t.Hover = Rgb(0xEB, 0xEE, 0xF2);
+                t.Pressed = Rgb(0xE1, 0xE5, 0xEA);
                 t.Accent = PaletteColor(palette, 4, Rgb(0x00, 0x5F, 0xB8));
                 t.OnAccent = Color.White;
                 t.MenuBg = Rgb(0xFB, 0xFB, 0xFB);
@@ -67,7 +67,7 @@ namespace Cut
                 t.ToastText = Color.White;
                 t.ToastBorder = Rgb(0x2B, 0x2B, 0x2B);
                 t.ImageEdge = Color.FromArgb(30, 0, 0, 0);
-                t.ShadowStrength = 34;
+                t.ShadowStrength = 22;
             }
             t.AccentHover = Gfx.Blend(t.Accent, t.Chrome, 0.90f);
             t.AccentPressed = Gfx.Blend(t.Accent, t.Chrome, 0.80f);

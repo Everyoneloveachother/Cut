@@ -16,6 +16,8 @@ namespace Cut
         public int Delay;
         public bool AutoCopy = true;
         public bool CaptureOnLaunch;
+        public bool QuickLaunch;
+        public bool AutoSave;
         public string SaveFolder = "";
         public int SaveFilter = 1;
 #pragma warning disable 0649   // only set by the self-test build
@@ -55,6 +57,8 @@ namespace Cut
                             break;
                         case "AutoCopy": s.AutoCopy = val != "0"; break;
                         case "CaptureOnLaunch": s.CaptureOnLaunch = val == "1"; break;
+                        case "QuickLaunch": s.QuickLaunch = val == "1"; break;
+                        case "AutoSave": s.AutoSave = val == "1"; break;
                         case "SaveFolder": s.SaveFolder = val; break;
                         case "SaveFilter":
                             if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n >= 1 && n <= 3) s.SaveFilter = n;
@@ -81,6 +85,8 @@ namespace Cut
                     "Delay=" + Delay.ToString(ci),
                     "AutoCopy=" + (AutoCopy ? "1" : "0"),
                     "CaptureOnLaunch=" + (CaptureOnLaunch ? "1" : "0"),
+                    "QuickLaunch=" + (QuickLaunch ? "1" : "0"),
+                    "AutoSave=" + (AutoSave ? "1" : "0"),
                     "SaveFolder=" + (SaveFolder ?? ""),
                     "SaveFilter=" + SaveFilter.ToString(ci),
                 });

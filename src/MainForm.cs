@@ -17,13 +17,13 @@ namespace Cut
 {
     internal sealed partial class MainForm : Form
     {
-        enum Cmd { New, Mode, Delay, Edit, Annotate, Done, Swatch, Undo, Redo, ApplyCrop, CancelCrop, Copy, Save, More }
+        enum Cmd { New, Mode, Delay, Edit, Annotate, Done, Tool, Swatch, Undo, Redo, ApplyCrop, CancelCrop, Copy, Save, More, Minus, Fit, Plus }
 
         sealed class ToolButton
         {
             public Cmd Cmd;
             public char Glyph;
-            public int ColorIndex;
+            public bool Footer;
             public string Label;
             public bool Chevron, Primary, Right, Enabled = true;
             public Rectangle Bounds;
@@ -34,7 +34,6 @@ namespace Cut
             Color.FromArgb(230, 46, 59), Color.FromArgb(255, 189, 0), Color.FromArgb(0, 166, 92),
             Color.FromArgb(33, 110, 242), Color.Black, Color.White
         };
-        static readonly string[] ColorNames = { "Red", "Yellow", "Green", "Blue", "Black", "White" };
         readonly Edits edits = new Edits();
         Ink ink { get { return edits.Ink; } }
         bool annotating, editsPending;
@@ -49,7 +48,7 @@ namespace Cut
         ToolButton hot, pressed, menuOwner, menuClosedFor;
         int menuClosedAt;
         MenuRenderer menuRenderer;
-        ContextMenuStrip modeMenu, delayMenu, editMenu, moreMenu;
+        ContextMenuStrip modeMenu, delayMenu, editMenu, moreMenu, toolMenu, colorMenu;
         ToolStripMenuItem allScreensItem, undoItem, redoItem;
 
         readonly ToolTip tip;
@@ -98,8 +97,8 @@ namespace Cut
             buttons.Add(new ToolButton { Cmd = Cmd.Mode, Chevron = true });
             buttons.Add(new ToolButton { Cmd = Cmd.Delay, Glyph = '', Chevron = true });
             buttons.Add(new ToolButton { Cmd = Cmd.Done, Glyph = '\uE73E', Label = "Done", Primary = true });
-            for (int i = 0; i < PenColors.Length; i++)
-                buttons.Add(new ToolButton { Cmd = Cmd.Swatch, ColorIndex = i });
+            buttons.Add(new ToolButton { Cmd = Cmd.Tool, Chevron = true, Glyph = '\uE70F' });
+            buttons.Add(new ToolButton { Cmd = Cmd.Swatch, Chevron = true });
             buttons.Add(new ToolButton { Cmd = Cmd.Undo, Glyph = '\uE7A7' });
             buttons.Add(new ToolButton { Cmd = Cmd.Redo, Glyph = '\uE7A6' });
             buttons.Add(new ToolButton { Cmd = Cmd.ApplyCrop, Glyph = '\uE73E', Label = "Apply crop", Primary = true });
@@ -109,6 +108,9 @@ namespace Cut
             buttons.Add(new ToolButton { Cmd = Cmd.Copy, Glyph = '', Label = "Copy", Right = true });
             buttons.Add(new ToolButton { Cmd = Cmd.Annotate, Glyph = '\uE70F', Label = "Annotate", Right = true });
             buttons.Add(new ToolButton { Cmd = Cmd.Edit, Glyph = '\uE7A8', Chevron = true, Right = true });
+            buttons.Add(new ToolButton { Cmd = Cmd.Minus, Glyph = '\uE738', Footer = true });
+            buttons.Add(new ToolButton { Cmd = Cmd.Fit, Footer = true });
+            buttons.Add(new ToolButton { Cmd = Cmd.Plus, Glyph = '\uE710', Footer = true });
 
             toastTimer = new Timer { Interval = 15 };
             toastTimer.Tick += ToastTick;
@@ -120,13 +122,13 @@ namespace Cut
 
             Bounds = InitialBounds();
             if (settings.Maximized) WindowState = FormWindowState.Maximized;
-            startHidden = settings.CaptureOnLaunch;
+            startHidden = settings.CaptureOnLaunch || settings.QuickLaunch;
 
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         }
 
         int S(float v) { return (int)Math.Round(v * s); }
-        int ToolbarHeight { get { return S(48); } }
+        int ToolbarHeight { get { return S(52); } }
 
         Rectangle InitialBounds()
         {
@@ -161,7 +163,7 @@ namespace Cut
                 startHidden = false;
                 if (!IsHandleCreated) CreateHandle();
                 base.SetVisibleCore(false);
-                BeginInvoke(new Action(StartCapture));
+                BeginInvoke(new Action(() => { if (settings.QuickLaunch) QuickCopy(true); else StartCapture(); }));
                 return;
             }
             base.SetVisibleCore(value);
@@ -175,10 +177,10 @@ namespace Cut
             Font[] old = { uiFont, smallFont, titleFont, iconFont, chevronFont, bigIconFont, toastIconFont };
             uiFont = new Font(Theme.UiFamily, 14f * s, GraphicsUnit.Pixel);
             smallFont = new Font(Theme.UiFamily, 12f * s, GraphicsUnit.Pixel);
-            titleFont = new Font(Theme.UiSemibold, 20f * s, GraphicsUnit.Pixel);
+            titleFont = new Font(Theme.UiSemibold, 18f * s, GraphicsUnit.Pixel);
             iconFont = new Font(Theme.IconFamily, 16f * s, GraphicsUnit.Pixel);
             chevronFont = new Font(Theme.IconFamily, 10f * s, GraphicsUnit.Pixel);
-            bigIconFont = new Font(Theme.IconFamily, 52f * s, GraphicsUnit.Pixel);
+            bigIconFont = new Font(Theme.IconFamily, 44f * s, GraphicsUnit.Pixel);
             toastIconFont = new Font(Theme.IconFamily, 14f * s, GraphicsUnit.Pixel);
             BuildMenus();
             foreach (var f in old) if (f != null) f.Dispose();
@@ -306,12 +308,19 @@ namespace Cut
         {
             if (uiFont == null) return;
             int h = S(32), y = (ToolbarHeight - h) / 2;
-            int x = S(8), xr = ClientSize.Width - S(8);
-            bool compact = ClientSize.Width < S(annotating ? 640 : 710);
+            int x = S(12), xr = ClientSize.Width - S(12);
+            bool compact = ClientSize.Width < S(annotating ? 665 : 746);
             foreach (var b in buttons)
             {
+                if (b.Footer)
+                {
+                    int offset = b.Cmd == Cmd.Plus ? 40 : b.Cmd == Cmd.Minus ? 128 : 100;
+                    b.Bounds = image == null || cropping ? Rectangle.Empty :
+                        new Rectangle(ClientSize.Width - S(offset), ClientSize.Height - S(36), S(b.Cmd == Cmd.Fit ? 60 : 28), S(28));
+                    continue;
+                }
                 bool cropTool = b.Cmd == Cmd.ApplyCrop || b.Cmd == Cmd.CancelCrop;
-                bool penTool = b.Cmd == Cmd.Done || b.Cmd == Cmd.Swatch || b.Cmd == Cmd.Undo || b.Cmd == Cmd.Redo;
+                bool penTool = b.Cmd == Cmd.Done || b.Cmd == Cmd.Tool || b.Cmd == Cmd.Swatch || b.Cmd == Cmd.Undo || b.Cmd == Cmd.Redo;
                 bool needsImage = b.Cmd == Cmd.Annotate || b.Cmd == Cmd.Edit;
                 if (cropping != cropTool || (!b.Right && penTool != annotating) || (needsImage && (annotating || image == null)))
                 {
@@ -319,8 +328,10 @@ namespace Cut
                     continue;
                 }
                 if (b.Cmd == Cmd.Mode) b.Glyph = ModeGlyph(settings.Mode);
+                if (b.Cmd == Cmd.Done) b.Label = ClientSize.Width < S(560) ? null : "Done";
+                if (b.Cmd == Cmd.Tool) b.Label = ToolNames[(int)tool];
                 if (b.Cmd == Cmd.Edit) b.Label = compact ? null : "Edit";
-                if (b.Cmd == Cmd.Annotate) b.Label = ClientSize.Width < S(575) ? null : "Annotate";
+                if (b.Cmd == Cmd.Annotate) b.Label = ClientSize.Width < S(602) ? null : "Annotate";
                 if (b.Cmd == Cmd.ApplyCrop) b.Enabled = Gfx.HasArea(crop);
                 if (b.Cmd == Cmd.Delay) b.Label = settings.Delay > 0 ? settings.Delay + "s" : null;
                 if (b.Cmd == Cmd.Copy || b.Cmd == Cmd.Save)
@@ -330,17 +341,18 @@ namespace Cut
                 }
                 if (b.Cmd == Cmd.Undo) { b.Enabled = edits.CanUndo; x += S(12); }
                 if (b.Cmd == Cmd.Redo) b.Enabled = edits.CanRedo;
-                int w = b.Cmd == Cmd.Swatch ? S(compact ? 29 : 34) : ButtonWidth(b);
+                int w = b.Cmd == Cmd.Tool ? S(128) : ButtonWidth(b);
                 if (b.Right)
                 {
                     xr -= w;
                     b.Bounds = new Rectangle(xr, y, w, h);
                     xr -= S(4);
+                    if (b.Cmd == Cmd.Copy) xr -= S(12);
                 }
                 else
                 {
                     b.Bounds = new Rectangle(x, y, w, h);
-                    x += w + (b.Primary ? S(8) : b.Cmd == Cmd.Swatch ? 0 : S(4));
+                    x += w + (b.Primary ? S(12) : S(4));
                 }
             }
         }
@@ -357,7 +369,6 @@ namespace Cut
 
         ToolButton HitButton(Point p)
         {
-            if (p.Y >= ToolbarHeight) return null;
             foreach (var b in buttons) if (b.Bounds.Contains(p)) return b;
             return null;
         }
@@ -379,10 +390,9 @@ namespace Cut
                 case Cmd.New: StartCapture(); break;
                 case Cmd.Annotate:
                 case Cmd.Done: ToggleAnnotation(); break;
-                case Cmd.Swatch:
-                    penColor = button.ColorIndex;
-                    Invalidate(new Rectangle(0, 0, ClientSize.Width, ToolbarHeight));
-                    break;
+                case Cmd.Minus: ZoomAt(new Point(-1, -1), -1); break;
+                case Cmd.Plus: ZoomAt(new Point(-1, -1), 1); break;
+                case Cmd.Fit: ResetZoom(); break;
                 case Cmd.Undo: StepEdit(false); break;
                 case Cmd.Redo: StepEdit(true); break;
                 case Cmd.ApplyCrop: FinishCrop(true); break;
@@ -406,7 +416,11 @@ namespace Cut
                 case Cmd.ApplyCrop: return "Apply crop (Enter)";
                 case Cmd.CancelCrop: return "Cancel crop (Esc)";
                 case Cmd.Done: return "Finish drawing (Esc)";
-                case Cmd.Swatch: return ColorNames[b.ColorIndex];
+                case Cmd.Tool: return ToolNames[(int)tool] + " · Drawing tools";
+                case Cmd.Swatch: return "Color · " + Hex(Swatch(penColor));
+                case Cmd.Plus: return "Zoom in (Ctrl++)";
+                case Cmd.Minus: return "Zoom out (Ctrl+-)";
+                case Cmd.Fit: return "Fit image (Ctrl+0)";
                 case Cmd.Undo: return "Undo (Ctrl+Z)";
                 case Cmd.Redo: return "Redo (Ctrl+Y)";
                 case Cmd.Copy: return "Copy to clipboard (Ctrl+C)";
@@ -430,7 +444,8 @@ namespace Cut
             Size ts = TextRenderer.MeasureText(tipText, smallFont, Size.Empty, Gfx.Center);
             int w = ts.Width + S(18);
             int x = hot.Right ? hot.Bounds.Right - w : hot.Bounds.Left;
-            tip.Show(tipText, this, x, hot.Bounds.Bottom + S(6), 4000);
+            if (hot.Footer) x = Math.Min(x, ClientSize.Width - w - S(6));
+            tip.Show(tipText, this, x, hot.Footer ? hot.Bounds.Top - ts.Height - S(20) : hot.Bounds.Bottom + S(6), 4000);
         }
 
         void TipPopup(object sender, PopupEventArgs e)
@@ -454,6 +469,7 @@ namespace Cut
         {
             DisposeMenus();
             menuRenderer = new MenuRenderer(theme, s);
+            BuildToolMenu();
 
             modeMenu = NewMenu();
             AddItem(modeMenu, "Region", () => settings.Mode == CaptureMode.Region, () => SetMode(CaptureMode.Region));
@@ -470,6 +486,7 @@ namespace Cut
             editMenu = NewMenu();
             editMenu.ShowCheckMargin = false;
             AddItem(editMenu, "Crop", null, StartCrop).ShortcutKeyDisplayString = "C";
+            AddItem(editMenu, "Pick color", null, () => SelectTool(DrawingTool.Picker)).ShortcutKeyDisplayString = "I";
             AddItem(editMenu, "Rotate right 90°", null, () => Rotate(RotateFlipType.Rotate90FlipNone));
             AddItem(editMenu, "Rotate left 90°", null, () => Rotate(RotateFlipType.Rotate270FlipNone));
             AddItem(editMenu, "Flip horizontally", null, () => Rotate(RotateFlipType.RotateNoneFlipX));
@@ -487,20 +504,27 @@ namespace Cut
                 settings.AutoCopy = !settings.AutoCopy;
                 settings.Save();
             });
-            AddItem(moreMenu, "Start capturing when Cut opens", () => settings.CaptureOnLaunch, () =>
+            AddItem(moreMenu, "Auto-save captures to Pictures", () => settings.AutoSave, () =>
             {
-                settings.CaptureOnLaunch = !settings.CaptureOnLaunch;
+                settings.AutoSave = !settings.AutoSave;
                 settings.Save();
             });
+            var launch = AddItem(moreMenu, "When Cut opens", null, () => { });
+            launch.DropDown = NewMenu();
+            var options = (ContextMenuStrip)launch.DropDown;
+            AddItem(options, "Show the editor", () => !settings.CaptureOnLaunch && !settings.QuickLaunch, () => SetLaunch(false, false));
+            AddItem(options, "Capture and edit", () => settings.CaptureOnLaunch, () => SetLaunch(true, false));
+            AddItem(options, "Select, copy and exit", () => settings.QuickLaunch, () => SetLaunch(false, true));
             moreMenu.Items.Add(new ToolStripSeparator { AutoSize = false, Height = S(9) });
+            AddItem(moreMenu, "Quick copy", null, () => BeginInvoke(new Action(() => QuickCopy(false)))).ShortcutKeyDisplayString = "Ctrl+Shift+N";
             AddItem(moreMenu, "Open screenshots folder", null, OpenSaveFolder);
         }
 
         void DisposeMenus()
         {
-            foreach (var m in new[] { modeMenu, delayMenu, editMenu, moreMenu })
+            foreach (var m in new[] { modeMenu, delayMenu, editMenu, moreMenu, toolMenu, colorMenu })
                 if (m != null) m.Dispose();
-            modeMenu = delayMenu = editMenu = moreMenu = null;
+            modeMenu = delayMenu = editMenu = moreMenu = toolMenu = colorMenu = null;
             allScreensItem = null;
             if (menuRenderer != null) { menuRenderer.Dispose(); menuRenderer = null; }
         }
@@ -554,6 +578,7 @@ namespace Cut
 
         void MenuClosed(object sender, ToolStripDropDownClosedEventArgs e)
         {
+            if (((ContextMenuStrip)sender).OwnerItem != null) return;
             menuClosedFor = menuOwner;
             menuClosedAt = Environment.TickCount;
             menuOwner = null;
@@ -565,7 +590,8 @@ namespace Cut
         void OpenMenu(ToolButton b)
         {
             ContextMenuStrip m = b.Cmd == Cmd.Mode ? modeMenu : b.Cmd == Cmd.Delay ? delayMenu :
-                                 b.Cmd == Cmd.Edit ? editMenu : moreMenu;
+                                 b.Cmd == Cmd.Edit ? editMenu : b.Cmd == Cmd.Tool ? toolMenu :
+                                 b.Cmd == Cmd.Swatch ? colorMenu : moreMenu;
             if (m == null) return;
             HideTip();
             menuOwner = b;
@@ -603,16 +629,29 @@ namespace Cut
 
         void OpenSaveFolder()
         {
-            string folder = SaveFolder();
-            if (folder == null) return;
-            try { Process.Start("explorer.exe", "\"" + folder + "\""); }
-            catch (Exception) { }
+            try
+            {
+                string folder = settings.AutoSave ? Directory.CreateDirectory(ImageIO.AutoFolder).FullName : SaveFolder();
+                if (folder != null) Process.Start("explorer.exe", "\"" + folder + "\"");
+            }
+            catch (Exception) { ShowToast("Couldn't open the screenshots folder", false); }
         }
 
         // ---------- keyboard and mouse ----------
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (labelBox != null)
+            {
+                if (keyData == Keys.Enter || keyData == Keys.Escape) { FinishLabel(keyData == Keys.Enter); return true; }
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+            if (bending && keyData == Keys.Escape)
+            {
+                EndStroke();
+                StepEdit(false);
+                return true;
+            }
             if (cropping)
             {
                 if (keyData == Keys.Enter || keyData == Keys.Escape) FinishCrop(keyData == Keys.Enter);
@@ -620,12 +659,32 @@ namespace Cut
                 else return base.ProcessCmdKey(ref msg, keyData);
                 return true;
             }
+            if (keyData == (Keys.Shift | Keys.ShiftKey) || keyData == (Keys.Control | Keys.ControlKey))
+                return base.ProcessCmdKey(ref msg, keyData);
             if (ink.Drawing) EndStroke();
+            if (annotating && keyData >= Keys.D1 && keyData <= Keys.D6)
+            {
+                ChooseColor((int)keyData - (int)Keys.D1);
+                return true;
+            }
+            if (keyData >= Keys.A && keyData <= Keys.Z && (annotating || keyData == Keys.I))
+            {
+                int index = ToolKeys.IndexOf((char)keyData);
+                if (index >= 0) { SelectTool((DrawingTool)index); return true; }
+            }
             switch (keyData)
             {
+                case Keys.Control | Keys.Oemplus:
+                case Keys.Control | Keys.Shift | Keys.Oemplus:
+                case Keys.Control | Keys.Add: ZoomAt(new Point(-1, -1), 1); return true;
+                case Keys.Control | Keys.OemMinus:
+                case Keys.Control | Keys.Subtract: ZoomAt(new Point(-1, -1), -1); return true;
+                case Keys.Control | Keys.D0:
+                case Keys.Control | Keys.NumPad0: ResetZoom(); return true;
+                case Keys.Control | Keys.Shift | Keys.N: QuickCopy(false); return true;
                 case Keys.C: StartCrop(); return true;
                 case Keys.P:
-                    ToggleAnnotation();
+                    SelectTool(DrawingTool.Pen);
                     return true;
                 case Keys.Escape:
                     if (!annotating) break;
@@ -661,14 +720,30 @@ namespace Cut
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (panning)
+            {
+                panX += e.X - panStart.X;
+                panY += e.Y - panStart.Y;
+                panStart = e.Location;
+                ViewBounds();
+                Invalidate(PreviewArea());
+                return;
+            }
             if (cropping && pressed == null && MoveCrop(e.Location)) return;
+            if (bending)
+            {
+                if (OnImage(e.Location)) BendAt(e.Location);
+                return;
+            }
             if (ink.Drawing)
             {
                 if ((e.Button & MouseButtons.Left) == 0) EndStroke();
                 else ExtendStroke(e.Location);
                 return;
             }
-            if (!cropping) Cursor = annotating && ImageRect().Contains(e.Location) ? Cursors.Cross : Cursors.Default;
+            if (!cropping) Cursor = image == null && EmptyTarget().Contains(e.Location) ? Cursors.Hand :
+                !OnImage(e.Location) ? Cursors.Default : spaceDown ? Cursors.Hand :
+                !annotating ? Cursors.Default : tool == DrawingTool.Text ? Cursors.IBeam : Cursors.Cross;
             if (dragCandidate)
             {
                 if ((e.Button & MouseButtons.Left) == 0) dragCandidate = false;
@@ -690,6 +765,24 @@ namespace Cut
         {
             base.OnMouseDown(e);
             HideTip();
+            if (labelBox != null) FinishLabel(true);
+            if (bending)
+            {
+                bool place = OnImage(e.Location) && e.Button == MouseButtons.Left;
+                if (place) BendAt(e.Location);
+                EndStroke();
+                Invalidate();
+                if (e.Button == MouseButtons.Right) StepEdit(false);
+                if (place) return;
+            }
+            if (zoom > 0 && !ink.Drawing && (e.Button == MouseButtons.Middle ||
+                (spaceDown && e.Button == MouseButtons.Left)) && OnImage(e.Location))
+            {
+                panStart = e.Location;
+                panning = Capture = true;
+                Cursor = Cursors.Hand;
+                return;
+            }
             if (cropping && e.Button == MouseButtons.Right) { FinishCrop(false); return; }
             if (e.Button != MouseButtons.Left || capturing) return;
             ToolButton b = HitButton(e.Location);
@@ -710,16 +803,16 @@ namespace Cut
                 return;
             }
             if (cropping) { BeginCropDrag(e.Location); return; }
-            if (image != null && ImageRect().Contains(e.Location))
+            if (image == null && EmptyTarget().Contains(e.Location))
+            {
+                emptyPressed = Capture = true;
+                return;
+            }
+            if (image != null && OnImage(e.Location))
             {
                 if (annotating)
                 {
-                    DismissToast();
-                    Rectangle r = ImageRect();
-                    float scale = Math.Max((float)r.Width / image.Width, (float)r.Height / image.Height);
-                    edits.BeginStroke(InkPoint(e.Location, r), PenColors[penColor], 3.5f * s / scale);
-                    Capture = true;
-                    EditChanged();
+                    StartMark(e.Location);
                     return;
                 }
                 dragCandidate = true;
@@ -731,6 +824,13 @@ namespace Cut
         {
             base.OnMouseUp(e);
             dragCandidate = false;
+            if (emptyPressed)
+            {
+                emptyPressed = Capture = false;
+                if (e.Button == MouseButtons.Left && EmptyTarget().Contains(e.Location)) StartCapture();
+                return;
+            }
+            if (panning) { panning = Capture = false; Cursor = Cursors.Default; return; }
             if (cropDragging && e.Button == MouseButtons.Left)
             {
                 MoveCrop(e.Location);
@@ -740,7 +840,13 @@ namespace Cut
             if (ink.Drawing && e.Button == MouseButtons.Left)
             {
                 ExtendStroke(e.Location);
-                EndStroke();
+                if (tool == DrawingTool.Curve)
+                {
+                    bending = true;
+                    Capture = false;
+                    Invalidate();
+                }
+                else EndStroke();
                 return;
             }
             if (pressed == null) return;
@@ -755,7 +861,9 @@ namespace Cut
         {
             base.OnMouseCaptureChanged(e);
             if (!Capture) cropDragging = false;
-            if (!Capture && ink.Drawing) EndStroke();
+            if (!Capture) panning = false;
+            if (!Capture) emptyPressed = false;
+            if (!Capture && ink.Drawing && !bending) EndStroke();
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -770,6 +878,7 @@ namespace Cut
         {
             if (image == null || capturing) return;
             dragCandidate = false;
+            FinishLabel(true);
             EndStroke();
             SetHot(null);
             DismissToast();
@@ -790,12 +899,14 @@ namespace Cut
         {
             Rectangle r = ImageRect();
             if (!Gfx.HasArea(r)) return;
-            ink.Extend(InkPoint(p, r));
-            Invalidate(r);
+            PointF q = InkPoint(p, r);
+            ink.Extend(fine ? PixelCenter(q) : q, (ModifierKeys & Keys.Shift) != 0);
+            Invalidate(PreviewArea());
         }
 
         void EndStroke()
         {
+            bending = false;
             if (!ink.Drawing) return;
             ink.End();
             Capture = false;
@@ -814,12 +925,68 @@ namespace Cut
         {
             Bitmap before = image;
             if (capturing || cropping || !edits.Step(redo)) return;
-            if (before != image) DropPreview();
+            if (before != image) { DropPreview(); ResetZoom(); }
             EditChanged();
             if (!annotating && settings.AutoCopy) CopyImage();
         }
 
         // ---------- capture ----------
+
+        void SetLaunch(bool capture, bool quick)
+        {
+            settings.CaptureOnLaunch = capture;
+            settings.QuickLaunch = quick;
+            settings.Save();
+        }
+
+        string SaveAutomatic(Bitmap capture)
+        {
+            if (!settings.AutoSave) return null;
+            try { ImageIO.SaveCapture(capture, ImageIO.AutoFolder); return null; }
+            catch (Exception ex) { return "Auto-save failed: " + ex.Message; }
+        }
+
+        void QuickCopy(bool exitOnSuccess)
+        {
+            if (capturing) return;
+            capturing = true;
+            HideTip();
+            SetHot(null);
+            bool copied = false;
+            string error = null;
+            try
+            {
+                if (Visible) Hide();
+                ScreenGrabber.WaitForCompositor();
+                using (Bitmap picked = PickRegion(true))
+                {
+                    if (picked != null)
+                    {
+#if SELFTEST
+                        if (testQuick) copied = CheckQuickImage(picked);
+                        else
+#endif
+                        copied = ImageIO.CopyToClipboard(picked);
+                        error = SaveAutomatic(picked);
+                        if (!copied || error != null)
+                        {
+                            if (image == null) SetImage((Bitmap)picked.Clone());
+                            if (!copied) error = "Clipboard busy. Try again.";
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            finally
+            {
+                capturing = false;
+                BufferedGraphicsManager.Current.Invalidate();
+            }
+            if (exitOnSuccess && copied && error == null) { Close(); return; }
+            Reveal();
+            if (error != null) ShowToast(error, false);
+            else if (copied) ShowToast("Copied to clipboard", true);
+        }
 
         async void StartCapture()
         {
@@ -872,21 +1039,32 @@ namespace Cut
             capturing = false;
 
             if (error != null) ShowToast("Capture failed: " + error, false);
-            else if (result != null && settings.AutoCopy)
+            else if (result != null)
             {
                 Update();       // show the new capture first, then copy
-                CopyImage();
+                if (settings.AutoCopy) CopyImage();
+                string problem = SaveAutomatic(result);
+                if (problem != null) ShowToast(problem, false);
             }
         }
 
-        Bitmap PickRegion()
+        Bitmap PickRegion(bool quick = false)
         {
+#if SELFTEST
+            if (testQuick && quick) return new Bitmap(137, 91);
+#endif
             Rectangle vs = SystemInformation.VirtualScreen;
             List<Rectangle> windows = ScreenGrabber.VisibleWindows();
             Bitmap picked = null;
             using (Bitmap shot = ScreenGrabber.Grab(vs))
             using (var overlay = new CaptureOverlay(shot, vs, windows, theme.OverlayAccent))
             {
+                if (quick)
+                {
+                    overlay.Quick = true;
+                    return overlay.ShowDialog(this) == DialogResult.OK && Gfx.HasArea(overlay.Result)
+                        ? ScreenGrabber.Crop(shot, overlay.Result) : null;
+                }
                 overlay.FormClosing += (o, e) =>
                 {
                     // Put the result in place and slip the main window in behind the overlay
@@ -949,6 +1127,10 @@ namespace Cut
 
         void SetImage(Bitmap b)
         {
+            FinishLabel(false);
+            bending = false;
+            ResetZoom();
+            tool = DrawingTool.Pen;
             edits.Reset(b);
             annotating = editsPending = false;
             cropping = cropDragging = false;
@@ -1033,6 +1215,14 @@ namespace Cut
 
         // ---------- painting ----------
 
+        bool emptyPressed;
+
+        Rectangle EmptyTarget()
+        {
+            int mid = (ToolbarHeight + ClientSize.Height) / 2 - S(10);
+            return new Rectangle(ClientSize.Width / 2 - S(80), mid - S(62), S(160), S(130));
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e) { }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1048,12 +1238,31 @@ namespace Cut
             using (var b = new SolidBrush(theme.Divider)) g.FillRectangle(b, 0, tb, w, Math.Max(1, (int)s));
 
             if (e.ClipRectangle.Top < tb)
-                foreach (var btn in buttons) if (!btn.Bounds.IsEmpty) DrawButton(g, btn);
+                foreach (var btn in buttons) if (!btn.Footer && !btn.Bounds.IsEmpty) DrawButton(g, btn);
 
             if (image == null) DrawEmpty(g, canvas);
-            else DrawPreview(g);
+            else
+            {
+                DrawPreview(g);
+                foreach (var btn in buttons) if (btn.Footer && !btn.Bounds.IsEmpty) DrawButton(g, btn);
+            }
 
             if (toastText != null && toastAlpha > 0f) DrawToast(g);
+        }
+
+        static void PaintText(Graphics g, string value, Font font, Rectangle bounds, Color color,
+                              StringAlignment alignment = StringAlignment.Center)
+        {
+            var hint = g.TextRenderingHint;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using (var format = new StringFormat(StringFormatFlags.NoWrap | StringFormatFlags.NoClip))
+            using (var brush = new SolidBrush(color))
+            {
+                format.Alignment = alignment;
+                format.LineAlignment = StringAlignment.Center;
+                g.DrawString(value, font, brush, bounds, format);
+            }
+            g.TextRenderingHint = hint;
         }
 
         void DrawButton(Graphics g, ToolButton b)
@@ -1071,63 +1280,47 @@ namespace Cut
             }
             else if (down) fill = theme.Pressed;
             else if (over) fill = theme.Hover;
-            if (!fill.IsEmpty) Gfx.FillRound(g, r, S(4), fill);
-            if (b.Cmd == Cmd.Swatch)
-            {
-                int d = S(18);
-                var dot = new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
-                var state = g.Save();
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var brush = new SolidBrush(PenColors[b.ColorIndex])) g.FillEllipse(brush, dot);
-                using (var border = new Pen(Color.FromArgb(64, theme.Text))) g.DrawEllipse(border, dot);
-                if (penColor == b.ColorIndex)
-                    using (var ring = new Pen(theme.Text, 1.75f * s))
-                        g.DrawEllipse(ring, Rectangle.Inflate(dot, S(3), S(3)));
-                g.Restore(state);
-                return;
-            }
+            if (b.Cmd == Cmd.Undo || (b.Cmd == Cmd.Copy && image != null && !annotating))
+                using (var line = new SolidBrush(theme.Divider))
+                    g.FillRectangle(line, r.Left - S(8), r.Top + S(7), Math.Max(1, S(1)), S(18));
+            if (!fill.IsEmpty) Gfx.FillRound(g, r, S(6), fill);
+            if (b.Footer) { DrawZoomButton(g, b); return; }
 
             if (b.Label == null && !b.Chevron)
             {
-                TextRenderer.DrawText(g, b.Glyph.ToString(), iconFont, r, fg, Gfx.Center);
+                PaintText(g, b.Glyph.ToString(), iconFont, r, fg);
                 return;
             }
             int x = r.X + (b.Primary ? S(14) : S(10));
-            TextRenderer.DrawText(g, b.Glyph.ToString(), iconFont, new Rectangle(x, r.Y, S(16), r.Height), fg, Gfx.Center);
+            var icon = new Rectangle(x, r.Y + (r.Height - S(16)) / 2, S(16), S(16));
+            if (b.Cmd == Cmd.Swatch) DrawColor(g, icon, Swatch(penColor), theme.Text);
+            else if (b.Cmd == Cmd.Tool && tool != DrawingTool.Pen) DrawTool(g, icon, fg);
+            else PaintText(g, b.Glyph.ToString(), iconFont, new Rectangle(x, r.Y, S(16), r.Height), fg);
             x += S(16);
             if (b.Label != null)
             {
                 x += S(8);
                 int tw = TextRenderer.MeasureText(b.Label, uiFont, Size.Empty, Gfx.Center).Width;
-                TextRenderer.DrawText(g, b.Label, uiFont, new Rectangle(x, r.Y, tw, r.Height), fg, Gfx.Center);
+                PaintText(g, b.Label, uiFont, new Rectangle(x, r.Y, tw, r.Height), fg);
                 x += tw;
             }
             if (b.Chevron)
             {
-                x += S(6);
-                TextRenderer.DrawText(g, "", chevronFont, new Rectangle(x, r.Y, S(10), r.Height),
-                                      b.Enabled ? theme.SubText : theme.Disabled, Gfx.Center);
+                x = b.Cmd == Cmd.Tool ? r.Right - S(20) : x + S(6);
+                PaintText(g, "", chevronFont, new Rectangle(x, r.Y, S(10), r.Height),
+                                      b.Enabled ? theme.SubText : theme.Disabled);
             }
         }
 
         void DrawEmpty(Graphics g, Rectangle canvas)
         {
-            int iconH = S(64), titleH = S(30), subH = S(44);
-            int total = iconH + S(12) + titleH + S(4) + subH;
-            int y = canvas.Y + Math.Max(S(12), (canvas.Height - total) / 2 - S(12));
-            TextRenderer.DrawText(g, "", bigIconFont, new Rectangle(canvas.X, y, canvas.Width, iconH), theme.Accent, Gfx.Center);
-            y += iconH + S(12);
-            TextRenderer.DrawText(g, "Ready when you are", titleFont,
-                new Rectangle(canvas.X + S(16), y, canvas.Width - S(32), titleH), theme.Text, Gfx.Center);
-            y += titleH + S(4);
-            TextRenderer.DrawText(g, "Click New or press Ctrl+N, then drag over any area of the screen or click a window.",
-                uiFont, new Rectangle(canvas.X + S(48), y, canvas.Width - S(96), subH), theme.SubText,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak |
-                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-
-            const string keys = "Ctrl+N  new   ·   Ctrl+C  copy   ·   Ctrl+S  save   ·   Ctrl+W  close";
-            TextRenderer.DrawText(g, keys, smallFont, new Rectangle(0, ClientSize.Height - S(40), ClientSize.Width, S(28)),
-                                  theme.SubText, Gfx.Center);
+            int mid = canvas.Y + canvas.Height / 2 - S(10);
+            PaintText(g, "", bigIconFont, new Rectangle(0, mid - S(51), canvas.Width, S(50)),
+                                  Gfx.Blend(theme.SubText, theme.Canvas, 0.68f));
+            PaintText(g, "New capture", titleFont, new Rectangle(0, mid + S(10), canvas.Width, S(28)),
+                                  theme.Text);
+            PaintText(g, "Ctrl + N", uiFont, new Rectangle(0, mid + S(43), canvas.Width, S(22)),
+                                  theme.SubText);
         }
 
         Rectangle PreviewArea()
@@ -1138,17 +1331,7 @@ namespace Cut
 
         Rectangle ImageRect()
         {
-            if (image == null) return Rectangle.Empty;
-            Rectangle a = PreviewArea();
-            if (a.Width < 8 || a.Height < 8) return Rectangle.Empty;
-            int w = image.Width, h = image.Height;
-            if (w > a.Width || h > a.Height)
-            {
-                double k = Math.Min(a.Width / (double)w, a.Height / (double)h);
-                w = Math.Max(1, (int)Math.Round(w * k));
-                h = Math.Max(1, (int)Math.Round(h * k));
-            }
-            return new Rectangle(a.X + (a.Width - w) / 2, a.Y + (a.Height - h) / 2, w, h);
+            return ViewBounds();
         }
 
         void DrawPreview(Graphics g)
@@ -1156,11 +1339,14 @@ namespace Cut
             Rectangle r = ImageRect();
             if (Gfx.HasArea(r))
             {
-                DrawShadow(g, r);
+                var state = g.Save();
+                if (zoom == 0) DrawShadow(g, r);
+                else g.SetClip(PreviewArea(), CombineMode.Intersect);
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
                 g.CompositingMode = CompositingMode.SourceCopy;
-                if (r.Size == image.Size)
+                if (zoom > 0) DrawMagnified(g, r);
+                else if (r.Size == image.Size)
                     g.DrawImage(image, r, new Rectangle(Point.Empty, image.Size), GraphicsUnit.Pixel);
                 else
                     g.DrawImage(GetPreview(r.Size), r, new Rectangle(Point.Empty, r.Size), GraphicsUnit.Pixel);
@@ -1169,16 +1355,16 @@ namespace Cut
                 ink.Draw(g, image.Size, r);
                 if (cropping) DrawCrop(g, r);
                 using (var b = new SolidBrush(theme.ImageEdge)) Gfx.FillFrameOutside(g, b, r, 1);
+                g.Restore(state);
             }
 
-            var info = new Rectangle(S(16), ClientSize.Height - S(40), ClientSize.Width - S(32), S(28));
+            var info = new Rectangle(S(16), ClientSize.Height - S(36), ClientSize.Width - S(32), S(28));
             Size dims = cropping && Gfx.HasArea(crop) ? crop.Size : image.Size;
-            string hint = cropping ? "Drag to crop   ·   Enter to apply   ·   Esc to cancel" :
-                          annotating ? "Drag to draw   ·   Esc to finish" : "Drag the picture into any app";
-            TextRenderer.DrawText(g, dims.Width + " × " + dims.Height + " px", smallFont, info, theme.SubText, Gfx.Left);
-            TextRenderer.DrawText(g, hint, smallFont, info, theme.SubText,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
-                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            string hint = cropping ? "Enter to apply   ·   Esc to cancel" : annotating ? DrawingHint() : "";
+            if (hint == "" && zoom > 0) hint = "Space + drag to pan";
+            PaintText(g, dims.Width + " × " + dims.Height + " px", smallFont, info, theme.SubText, StringAlignment.Near);
+            if (hint.Length > 0)
+                PaintText(g, hint, smallFont, Rectangle.Inflate(info, -S(112), 0), theme.SubText);
         }
 
         void DrawShadow(Graphics g, Rectangle r)

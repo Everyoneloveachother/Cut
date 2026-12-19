@@ -36,10 +36,10 @@ namespace Cut
             current = new Frame(image);
         }
 
-        public void BeginStroke(PointF point, Color color, float width)
+        public void BeginStroke(PointF point, Color color, float width, DrawingTool tool, string text = null)
         {
             ClearFuture();
-            Ink.Begin(point, color, width);
+            Ink.Begin(point, color, width, tool, text);
         }
 
         public void Apply(Func<Bitmap, Bitmap> transform)
