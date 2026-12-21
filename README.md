@@ -1,5 +1,7 @@
 # Cut 1.2.1
 
+**[Download Cut 1.2.1 for Windows](https://github.com/Everyoneloveachother/Cut/raw/refs/heads/main/downloads/1.2.1/Cut.exe)** · 266 KB · Run `Cut.exe` directly.
+
 A tiny, fast screen-capture app for Windows 11. Open it, click **New**, drag over what you want, done.
 The capture is copied to the clipboard automatically and stays there after you close the app.
 Cut runs only while you use it. There is no tray icon, background listener or global key binding.
