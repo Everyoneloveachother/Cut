@@ -440,12 +440,23 @@ namespace Cut
                 Check(view.GetPixel(x, y).ToArgb() == PenColors[0].ToArgb(), "Scaled preview");
                 view.Save(path, ImageFormat.Png);
             }
-            ProcessCmdKey(ref msg, Keys.Escape);
+            ProcessCmdKey(ref msg, Keys.Enter);
             Check(!annotating && ink.CanUndo, "Done must retain ink");
             SaveTestView(path + ".main.png");
-            using (var dialog = new ResizeDialog(image.Size, theme, s, uiFont))
+            using (var dialog = new ResizeDialog(image.Size, image, theme, s, uiFont))
             {
-                var fields = dialog.Controls.OfType<NumericUpDown>().ToArray();
+                var fields = dialog.Controls.OfType<ResizeDialog.NumberField>().ToArray();
+                var sliders = dialog.Controls.OfType<ResizeDialog.Slider>().ToArray();
+                Check(sliders.Length == 5 && fields.Length == 5, "Transform controls");
+                sliders[0].Slide(0);
+                Check(dialog.Plan.Output.Width == 14 && dialog.Plan.Output.Height == 9, "Resize slider minimum");
+                sliders[0].Slide(sliders[0].Width / 2);
+                Check(dialog.Plan.Unchanged, "Resize slider center");
+                fields[4].Value = 90;
+                Check(dialog.Plan.Output == new Size(860, 1400), "Quarter turn bounds");
+                using (Bitmap turned = dialog.Plan.Render(image))
+                    Check(turned.GetPixel(image.Height - 1 - py, px) == original, "Exact right angle");
+                fields[4].Value = 0;
                 fields[0].Value = 50;
                 Check(dialog.Plan.Output == new Size(700, 430), "Linked resize");
                 dialog.Controls.OfType<CheckBox>().Single().Checked = false;
@@ -453,6 +464,11 @@ namespace Cut
                 Check(dialog.Plan.Output == new Size(700, 860), "Stretch");
                 fields[2].Value = -10;
                 Check(dialog.Plan.Output.Width > 700, "Skew");
+                sliders[4].Slide(sliders[4].Width * 3 / 4);
+                Check(fields[4].Value > 80 && fields[4].Value < 110, "Rotation slider");
+                fields[4].Value = 16;
+                using (var tilted = dialog.Plan.Render(image))
+                    Check(tilted.Size == dialog.Plan.Output && tilted.GetPixel(0,0).ToArgb() == Color.White.ToArgb(), "Rotation render");
                 IntPtr dialogHandle = dialog.Handle;
                 foreach (Control control in dialog.Controls)
                 {
@@ -464,6 +480,28 @@ namespace Cut
                     dialog.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
                     view.Save(path + ".resize.png", ImageFormat.Png);
                 }
+                dialog.ResetValues();
+                Check(dialog.Plan.Unchanged, "Reset all transforms");
+                var canvas = dialog.Controls.OfType<ResizeDialog.Canvas>().Single();
+                canvas.Turn(new Point(canvas.Width / 2, canvas.Height - 10), true);
+                Check(fields[4].Value == 90 && dialog.Plan.Output == new Size(860, 1400), "Drag rotation snaps to 90");
+                fields[4].Text = "22";
+                Check(fields[4].Value == 22 && !dialog.Plan.Unchanged, "Typed angle");
+                var apply = (Button)dialog.AcceptButton;
+                foreach (string invalid in new[] { "", "-", "12x", "45.5", "-181", "200", "99999999999999" })
+                {
+                    fields[4].Text = invalid;
+                    Check(dialog.Plan == null && !apply.Enabled, "Do not use stale angle for " + invalid);
+                    fields[4].Text = "22";
+                    Check(apply.Enabled && dialog.Plan.Valid, "Restore previous angle after correction");
+                }
+                fields[0].Text = "0";
+                fields[4].Value = -45;
+                Check(!apply.Enabled && dialog.Plan == null, "Invalid linked dimension blocks transform");
+                dialog.ResetValues();
+                Check(apply.Enabled && dialog.Plan.Unchanged, "Reset clears invalid input");
+                fields[2].Value = fields[3].Value = 45;
+                Check(!dialog.Plan.Valid, "Block singular skew");
             }
             Size = new Size(S(730), S(480));
             checkPixel(PenColors[0]);

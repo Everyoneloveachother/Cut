@@ -11,9 +11,73 @@ namespace Cut
     // the strokes without storing a screenshot for every edit.
     internal sealed class Ink : IDisposable
     {
-        sealed class Stroke
+        internal sealed class Stroke
         {
-            public readonly GraphicsPath Path = new GraphicsPath();
+            public GraphicsPath Path = new GraphicsPath();
+            public PointF[] Nodes;
+            SizeF measured;
+
+            public Stroke Copy()
+            {
+                var copy = (Stroke)MemberwiseClone();
+                copy.Path = (GraphicsPath)Path.Clone();
+                if (Nodes != null) copy.Nodes = (PointF[])Nodes.Clone();
+                return copy;
+            }
+
+            public void SetText(string value, Size image)
+            {
+                Text = value;
+                measured = SizeF.Empty;
+                if (string.IsNullOrEmpty(value)) return;
+                // Shift labels inward first. Only shrink a label wider or taller than the capture.
+                var box = TextBounds;
+                float fit = Math.Min(image.Width / box.Width, image.Height / box.Height);
+                if (fit < 1f)
+                {
+                    Width *= fit * 0.98f;
+                    measured = SizeF.Empty;
+                }
+                PlaceLabel(Start, image);
+            }
+
+            public void PlaceLabel(PointF origin, Size image)
+            {
+                var bounds = TextBounds;
+                Start = new PointF(Math.Max(0, Math.Min(image.Width - bounds.Width, origin.X)),
+                                   Math.Max(0, Math.Min(image.Height - bounds.Height, origin.Y)));
+            }
+
+            public RectangleF TextBounds
+            {
+                get
+                {
+                    if (measured.IsEmpty && !string.IsNullOrEmpty(Text))
+                    {
+                        using (var pixel = new Bitmap(1, 1))
+                        using (var g = Graphics.FromImage(pixel))
+                        using (var font = new Font(Theme.UiSemibold, Width, GraphicsUnit.Pixel))
+                        using (var format = new StringFormat(StringFormatFlags.NoWrap | StringFormatFlags.NoClip))
+                            measured = g.MeasureString(Text, font, PointF.Empty, format);
+                    }
+                    return new RectangleF(Start, measured);
+                }
+            }
+
+            public void MakeCurve()
+            {
+                Nodes = new PointF[5];
+                for (int i = 0; i < 5; i++)
+                    Nodes[i] = new PointF(Start.X + (Last.X - Start.X) * i / 4f,
+                                          Start.Y + (Last.Y - Start.Y) * i / 4f);
+            }
+
+            public void MoveNode(int i, PointF p)
+            {
+                Nodes[i] = p;
+                Path.Reset();
+                Path.AddCurve(Nodes, 0.45f);
+            }
             public PointF Start, Last;
             public DrawingTool Tool;
             public string Text;
@@ -24,6 +88,7 @@ namespace Cut
             {
                 if (Tool == DrawingTool.Text)
                 {
+                    if (string.IsNullOrEmpty(Text)) return;
                     using (var brush = new SolidBrush(Color))
                     using (var font = new Font(Theme.UiSemibold, Width, GraphicsUnit.Pixel))
                     using (var format = new StringFormat(StringFormatFlags.NoWrap | StringFormatFlags.NoClip))
@@ -57,19 +122,46 @@ namespace Cut
             }
         }
 
+        // A replacement keeps the same z-order. Each edit owns exactly one new
+        // path, however many undo/redo operations are performed.
+        sealed class Change
+        {
+            public int Index;
+            public Stroke Before, After;
+        }
+        readonly List<Change> history = new List<Change>();
         readonly List<Stroke> strokes = new List<Stroke>();
         int count;
         Stroke active;
         public bool Drawing { get { return active != null; } }
         public bool CanUndo { get { return count > 0; } }
-        public bool CanRedo { get { return count < strokes.Count; } }
+        public bool CanRedo { get { return count < history.Count; } }
+        public int Length { get { return strokes.Count; } }
+        public Stroke this[int i] { get { return strokes[i]; } }
 
-        public void Begin(PointF p, Color color, float width, DrawingTool tool, string text)
+        public void Replace(int index, Stroke next)
         {
             ForgetRedo();
-            active = new Stroke { Start = p, Last = p, Color = color, Width = width, Tool = tool, Text = text };
-            strokes.Add(active);
+            Stroke old = index < strokes.Count ? strokes[index] : null;
+            history.Add(new Change { Index = index, Before = old, After = next });
+            if (old == null) strokes.Add(next);
+            else strokes[index] = next;
             count++;
+        }
+
+        public Ink Copy()
+        {
+            var copy = new Ink();
+            foreach (var change in history) copy.Replace(change.Index, change.After.Copy());
+            while (copy.count > count) copy.Step(false);
+            return copy;
+        }
+
+        // Keep a drag out of both histories until mouse-up. Esc preserves redo, too.
+        public void Begin(PointF p, Color color, float width, DrawingTool tool)
+        {
+            CancelStroke();
+            active = new Stroke { Start = p, Last = p, Color = color, Width = width, Tool = tool };
         }
 
         public void Extend(PointF p, bool snap)
@@ -103,35 +195,40 @@ namespace Cut
             active.Last = p;
         }
 
-        // Bend the line through the cursor while keeping both endpoints fixed.
-        public void Bend(PointF p)
+        public Stroke FinishStroke()
         {
-            if (active == null || active.Tool != DrawingTool.Curve) return;
-            PointF a = active.Start, b = active.Last;
-            var control = new PointF((8*p.X - a.X - b.X) / 6, (8*p.Y - a.Y - b.Y) / 6);
-            active.Path.Reset();
-            active.Path.AddBezier(a, control, control, b);
+            var stroke = active;
+            active = null;
+            if (stroke != null && stroke.Tool == DrawingTool.Curve) stroke.MakeCurve();
+            return stroke;
         }
 
-        public void End() { active = null; }
+        public void CancelStroke()
+        {
+            if (active != null) active.Path.Dispose();
+            active = null;
+        }
 
         public void ForgetRedo()
         {
-            for (int i = count; i < strokes.Count; i++) strokes[i].Path.Dispose();
-            strokes.RemoveRange(count, strokes.Count - count);
+            for (int i = count; i < history.Count; i++) history[i].After.Path.Dispose();
+            history.RemoveRange(count, history.Count - count);
         }
 
         public bool Step(bool redo)
         {
             if (redo ? !CanRedo : !CanUndo) return false;
-            End();
-            count += redo ? 1 : -1;
+            CancelStroke();
+            var change = history[redo ? count++ : --count];
+            if (change.Before != null) strokes[change.Index] = redo ? change.After : change.Before;
+            else if (redo) strokes.Add(change.After);
+            else strokes.RemoveAt(change.Index);
             return true;
         }
 
-        public void Draw(Graphics g, Size source, Rectangle target)
+        public void Draw(Graphics g, Size source, Rectangle target, int replace = -1, Stroke temporary = null)
         {
-            if (count == 0) return;
+            if (strokes.Count == 0 && active == null) return;
             var state = g.Save();
             try
             {
@@ -140,7 +237,12 @@ namespace Cut
                 g.ScaleTransform((float)target.Width / source.Width, (float)target.Height / source.Height);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
-                for (int i = 0; i < count; i++) strokes[i].Draw(g);
+                for (int i = 0; i < strokes.Count; i++)
+                {
+                    var stroke = i == replace ? temporary : strokes[i];
+                    if (stroke != null) stroke.Draw(g);
+                }
+                if (active != null) active.Draw(g);
             }
             finally { g.Restore(state); }
         }
@@ -171,8 +273,9 @@ namespace Cut
 
         public void Clear()
         {
-            End();
-            foreach (var stroke in strokes) stroke.Path.Dispose();
+            CancelStroke();
+            foreach (var change in history) change.After.Path.Dispose();
+            history.Clear();
             strokes.Clear();
             count = 0;
         }

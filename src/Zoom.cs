@@ -60,7 +60,7 @@ namespace Cut
 
         void ZoomAt(Point anchor, int direction)
         {
-            if (image == null || ink.Drawing || labelBox != null || cropping || panning) return;
+            if (image == null || ink.Drawing || markHeld || labelBox != null || cropping || panning) return;
             Rectangle area = PreviewArea(), old = ImageRect();
             if (!Gfx.HasArea(old)) return;
             if (!OnImage(anchor)) anchor = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);

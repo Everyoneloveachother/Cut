@@ -33,8 +33,19 @@ namespace Cut
 
         void ResizePicture()
         {
-            using (var dialog = new ResizeDialog(image.Size, theme, s, uiFont))
-                if (dialog.ShowDialog(this) == DialogResult.OK) Transform(dialog.Plan.Render);
+            double k = Math.Min(1, Math.Min(1300.0 / image.Width, 950.0 / image.Height));
+            var size = new Size(Math.Max(1, (int)Math.Round(image.Width * k)), Math.Max(1, (int)Math.Round(image.Height * k)));
+            using (var sample = new Bitmap(size.Width, size.Height))
+            {
+                using (var g = Graphics.FromImage(sample))
+                {
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(image, new Rectangle(Point.Empty, size), new Rectangle(Point.Empty, image.Size), GraphicsUnit.Pixel);
+                    ink.Draw(g, image.Size, new Rectangle(Point.Empty, size));
+                }
+                using (var dialog = new ResizeDialog(image.Size, sample, theme, s, uiFont))
+                    if (dialog.ShowDialog(this) == DialogResult.OK) Transform(dialog.Plan.Render);
+            }
         }
 
         // Selection edges stay in full-resolution image coordinates, including during resize.

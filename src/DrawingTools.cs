@@ -10,7 +10,10 @@ namespace Cut
         static readonly string[] ToolNames = { "Pen", "Arrow", "Line", "Rectangle", "Curve", "Text", "Pick color" };
         const string ToolKeys = "PALRBTI";
         DrawingTool tool, previousTool;
-        bool bending, fine;
+        bool fine;
+        int sizeIndex = 1;
+        static readonly float[] Weights = { 2f, 3.5f, 6f };
+        static readonly float[] TypeSizes = { 14f, 18f, 26f };
         Color sampled;
         TextBox labelBox;
         PointF labelStart;
@@ -63,7 +66,7 @@ namespace Cut
                 count = PenColors.Length + (extra.IsEmpty ? 0 : 1);
                 cell = owner.S(33);
                 inset = owner.S(8);
-                return new Size(2 * inset + count * cell, owner.S(42));
+                return new Size(2 * inset + count * cell, owner.S(81));
             }
 
             int Index(int x)
@@ -75,7 +78,7 @@ namespace Cut
             protected override void OnMouseMove(MouseEventArgs e)
             {
                 base.OnMouseMove(e);
-                int index = Index(e.X);
+                int index = e.Y < owner.S(42) ? Index(e.X) : -1;
                 if (index != hover) { hover = index; Invalidate(); }
             }
 
@@ -91,16 +94,38 @@ namespace Cut
                 base.OnMouseDown(e);
                 int index = Index(e.X);
                 if (e.Button != MouseButtons.Left || index < 0) return;
-                owner.ChooseColor(index);
+                if (e.Y >= owner.S(42))
+                {
+                    owner.sizeIndex = Math.Min(2, (e.X - inset) * 3 / (cell * count));
+                    if (owner.tool != DrawingTool.Text) owner.fine = false;
+                    owner.Invalidate();
+                }
+                else owner.ChooseColor(index);
                 owner.colorMenu.Close();
             }
 
             protected override void OnPaint(PaintEventArgs e)
             {
+                int w = cell * count / 3;
+                var theme = owner.theme;
+                for (int i = 0; i < 3; i++)
+                {
+                    var b = new Rectangle(inset + i * w, owner.S(43), w - owner.S(2), owner.S(31));
+                    bool chosen = owner.sizeIndex == i && (!owner.fine || owner.tool == DrawingTool.Text);
+                    Gfx.FillRound(e.Graphics, b, owner.S(5),
+                        chosen ? Gfx.Blend(theme.Accent, theme.MenuBg, 0.13f) : theme.MenuHover);
+                    var fg = chosen ? theme.Accent : theme.SubText;
+                    var caption = b;
+                    caption.Width = w / 2;
+                    PaintText(e.Graphics, new[] { "S", "M", "L" }[i], owner.smallFont, caption, fg);
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    using (var pen = new Pen(fg, Weights[i] * owner.s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        e.Graphics.DrawLine(pen, b.X + w / 2, b.Y + b.Height / 2, b.Right - owner.S(12), b.Y + b.Height / 2);
+                }
                 for (int i = 0; i < count; i++)
                 {
                     int d = owner.S(17);
-                    var dot = new Rectangle(inset + cell * i + (cell - d) / 2, (Height - d) / 2, d, d);
+                    var dot = new Rectangle(inset + cell * i + (cell - d) / 2, (owner.S(42) - d) / 2, d, d);
                     DrawColor(e.Graphics, dot, owner.Swatch(i), owner.theme.Text);
                     if (i == hover || i == owner.penColor)
                     {
@@ -169,6 +194,7 @@ namespace Cut
             if (!annotating) ToggleAnnotation();
             FinishLabel(true);
             EndStroke();
+            ClearSelection();
             if (choice == DrawingTool.Picker && tool != DrawingTool.Picker) previousTool = tool;
             tool = choice;
             SetHot(null);
@@ -179,12 +205,12 @@ namespace Cut
 
         string DrawingHint()
         {
-            if (bending) return "Click to place the bend   ·   Esc to undo";
+            if (tool == DrawingTool.Curve && selectedMark >= 0) return "Drag a point to bend";
             switch (tool)
             {
                 case DrawingTool.Picker: return "Click a pixel to copy its HEX color";
-                case DrawingTool.Text: return labelBox == null ? "Click to add text" : "Enter to place   ·   Esc to cancel";
-                case DrawingTool.Curve: return "Drag a line, then click to bend it";
+                case DrawingTool.Text: return labelBox == null ? "Click to edit   ·   Drag to move" : "Enter to place   ·   Esc to cancel";
+                case DrawingTool.Curve: return "Draw a line, then drag its points";
                 case DrawingTool.Rectangle: return "Shift for a square";
                 case DrawingTool.Arrow:
                 case DrawingTool.Line: return "Shift to snap to 45°";
@@ -201,29 +227,38 @@ namespace Cut
             SelectTool(previousTool);
             try
             {
-                Clipboard.SetDataObject(Hex(sampled), true, 10, 50);
-                editsPending = false;
+                // Picking alone leaves HEX on the clipboard. Pending artwork still copies on Done.
+#if SELFTEST
+                if (testClipboard != null) testClipboard(Hex(sampled));
+                else
+#endif
+                    Clipboard.SetDataObject(Hex(sampled), true, 10, 50);
                 ShowToast(Hex(sampled) + " copied", true);
             }
             catch (Exception) { ShowToast(Hex(sampled) + " selected · clipboard busy", false); }
         }
 
-        void StartLabel(Point point, PointF source, float scale)
+        void StartLabel(Point point, PointF source, float scale, int index = -1)
         {
             labelStart = source;
-            labelSize = Math.Max(3, 18f * s / scale);
-            Color color = Swatch(penColor);
+            labelIndex = index;
+            var existing = index >= 0 ? ink[index] : null;
+            labelSize = existing == null ? Math.Max(3, TypeSizes[sizeIndex] * s / scale) : existing.Width;
+            Color color = existing == null ? Swatch(penColor) : existing.Color;
             labelBox = new TextBox {
                 BorderStyle = BorderStyle.FixedSingle, MaxLength = 256,
-                Font = new Font(Theme.UiSemibold, 18f * s, GraphicsUnit.Pixel),
+                Font = new Font(Theme.UiSemibold, Math.Min(S(40), Math.Max(S(12), labelSize * scale)), GraphicsUnit.Pixel),
                 ForeColor = color, BackColor = color.GetBrightness() > 0.48f ? Color.FromArgb(30, 30, 30) : Color.White,
                 Width = Math.Min(S(300), Math.Max(S(105), ClientSize.Width - point.X - S(20))),
                 AccessibleName = "Annotation text"
             };
-            labelBox.Left = Math.Min(point.X, ClientSize.Width - labelBox.Width - S(8));
-            labelBox.Top = Math.Min(point.Y, ClientSize.Height - labelBox.Height - S(6));
+            if (existing != null) labelBox.Text = existing.Text;
+            var visible = Rectangle.Intersect(ImageRect(), PreviewArea());
+            labelBox.Left = Limit(Math.Min(point.X, visible.Right - labelBox.Width), S(8), ClientSize.Width - labelBox.Width - S(8));
+            labelBox.Top = Limit(Math.Min(point.Y, visible.Bottom - labelBox.Height), ToolbarHeight + S(4), ClientSize.Height - labelBox.Height - S(6));
             Controls.Add(labelBox);
             labelBox.Focus();
+            if (existing != null) labelBox.SelectAll();
             Invalidate();
         }
 
@@ -232,10 +267,16 @@ namespace Cut
             if (labelBox == null) return;
             var box = labelBox;
             labelBox = null;
-            if (keep && !string.IsNullOrWhiteSpace(box.Text))
+            int index = labelIndex;
+            labelIndex = -1;
+            string text = string.IsNullOrWhiteSpace(box.Text) ? "" : box.Text;
+            if (keep && text != (index >= 0 ? ink[index].Text : ""))
             {
-                edits.BeginStroke(labelStart, box.ForeColor, labelSize, DrawingTool.Text, box.Text);
-                ink.End();
+                var label = new Ink.Stroke { Tool = DrawingTool.Text, Color = box.ForeColor,
+                                             Width = labelSize, Start = labelStart };
+                label.SetText(text, image.Size);
+                selectedMark = index >= 0 ? index : ink.Length;
+                edits.Replace(selectedMark, label);
                 EditChanged();
             }
             Font font = box.Font;
@@ -250,12 +291,13 @@ namespace Cut
             Rectangle r = ImageRect();
             float scale = Math.Max((float)r.Width / image.Width, (float)r.Height / image.Height);
             PointF source = InkPoint(point, r);
+            if (GrabMark(point, r)) return;
             if (tool == DrawingTool.Picker) { PickColor(source); return; }
             if (tool == DrawingTool.Text) { StartLabel(point, source, scale); return; }
             if (fine) source = PixelCenter(source);
-            edits.BeginStroke(source, Swatch(penColor), fine ? 1f : Math.Max(1f, 3.5f * s / scale), tool);
+            ink.Begin(source, Swatch(penColor), fine ? 1f : Math.Max(1f, Weights[sizeIndex] * s / scale), tool);
             Capture = true;
-            EditChanged();
+            Invalidate();
         }
 
         static PointF PixelCenter(PointF p)
@@ -263,12 +305,5 @@ namespace Cut
             return new PointF((float)Math.Floor(p.X) + 0.5f, (float)Math.Floor(p.Y) + 0.5f);
         }
 
-        void BendAt(Point p)
-        {
-            Rectangle r = ImageRect();
-            if (!Gfx.HasArea(r)) return;
-            ink.Bend(InkPoint(p, r));
-            Invalidate(PreviewArea());
-        }
     }
 }

@@ -12,7 +12,7 @@ namespace Cut
     {
         sealed class Frame : IDisposable
         {
-            public readonly Ink Ink = new Ink();
+            public Ink Ink = new Ink();
             public readonly Bitmap Image;
             public Frame(Bitmap image) { Image = image; }
             public void Dispose()
@@ -30,20 +30,79 @@ namespace Cut
         public bool CanUndo { get { return Ink.CanUndo || past.Count > 0; } }
         public bool CanRedo { get { return Ink.CanRedo || future.Count > 0; } }
 
+        // Checkpoint frame references and copy only the ink histories we touch.
+        // This keeps Cancel reversible even after Undo crosses a bitmap edit.
+        Frame savedCurrent;
+        Frame[] savedPast, savedFuture;
+        readonly Dictionary<Frame, Ink> savedInk = new Dictionary<Frame, Ink>();
+        readonly List<Frame> discarded = new List<Frame>();
+
+        public void BeginSession()
+        {
+            if (savedCurrent != null) return;
+            savedCurrent = current;
+            savedPast = new Frame[past.Count];
+            past.CopyTo(savedPast, 0);
+            savedFuture = future.ToArray();
+        }
+
+        void TouchInk()
+        {
+            if (savedCurrent == null || savedInk.ContainsKey(current)) return;
+            var working = current.Ink.Copy();
+            savedInk.Add(current, current.Ink);
+            current.Ink = working;
+        }
+
+        public void EndSession(bool cancel)
+        {
+            if (savedCurrent == null) return;
+            foreach (var pair in savedInk)
+            {
+                if (cancel)
+                {
+                    pair.Key.Ink.Dispose();
+                    pair.Key.Ink = pair.Value;
+                }
+                else pair.Value.Dispose();
+            }
+            if (cancel)
+            {
+                current = savedCurrent;
+                past.Clear();
+                foreach (var f in savedPast) past.AddLast(f);
+                future.Clear();
+                for (int i = savedFuture.Length - 1; i >= 0; i--) future.Push(savedFuture[i]);
+            }
+            else foreach (var f in discarded) f.Dispose();
+            savedCurrent = null;
+            savedPast = savedFuture = null;
+            discarded.Clear();
+            savedInk.Clear();
+        }
+
+        public void Replace(int index, Ink.Stroke stroke)
+        {
+            TouchInk();
+            ClearFuture();
+            Ink.Replace(index, stroke);
+        }
+
         public void Reset(Bitmap image)
         {
             ClearHistory();
             current = new Frame(image);
         }
 
-        public void BeginStroke(PointF point, Color color, float width, DrawingTool tool, string text = null)
+        public void EndStroke()
         {
-            ClearFuture();
-            Ink.Begin(point, color, width, tool, text);
+            var stroke = Ink.FinishStroke();
+            if (stroke != null) Replace(Ink.Length, stroke);
         }
 
         public void Apply(Func<Bitmap, Bitmap> transform)
         {
+            EndSession(false);
             Bitmap result = null;
             Ink.Export(Image, b => result = transform(b));
             ClearFuture();
@@ -65,7 +124,11 @@ namespace Cut
 
         public bool Step(bool redo)
         {
-            if (Ink.Step(redo)) return true;
+            if (redo ? Ink.CanRedo : Ink.CanUndo)
+            {
+                TouchInk();
+                return Ink.Step(redo);
+            }
             if (redo)
             {
                 if (future.Count == 0) return false;
@@ -84,11 +147,17 @@ namespace Cut
 
         void ClearFuture()
         {
-            while (future.Count > 0) future.Pop().Dispose();
+            while (future.Count > 0)
+            {
+                Frame removed = future.Pop();
+                if (savedCurrent == null) removed.Dispose();
+                else discarded.Add(removed);
+            }
         }
 
         void ClearHistory()
         {
+            EndSession(false);
             ClearFuture();
             foreach (var f in past) f.Dispose();
             past.Clear();
@@ -102,24 +171,55 @@ namespace Cut
     {
         readonly PointF[] corners;
         public readonly Size Output;
-        public readonly bool Valid;
+        public readonly bool Valid, Unchanged;
+        readonly int quarterTurns = -1;
 
-        public ResizePlan(Size source, int widthPercent, int heightPercent, int horizontal, int vertical)
+        public ResizePlan(Size source, int widthPercent, int heightPercent, int horizontal, int vertical, double angle = 0)
         {
             int w = Math.Max(1, (int)Math.Round(source.Width * (widthPercent / 100.0)));
             int h = Math.Max(1, (int)Math.Round(source.Height * (heightPercent / 100.0)));
-            float dx = (float)(h * Math.Tan(horizontal * Math.PI / 180));
-            float dy = (float)(w * Math.Tan(vertical * Math.PI / 180));
-            float x = Math.Max(0, -dx), y = Math.Max(0, -dy);
-            corners = new[] { new PointF(x, y), new PointF(x + w, y + dy), new PointF(x + dx, y + h) };
-            Output = new Size(w + (int)Math.Ceiling(Math.Abs(dx)), h + (int)Math.Ceiling(Math.Abs(dy)));
+            double dx = h * Math.Tan(horizontal * Math.PI / 180);
+            double dy = w * Math.Tan(vertical * Math.PI / 180);
+            double cos = Math.Cos(angle * Math.PI / 180), sin = Math.Sin(angle * Math.PI / 180);
+            double ux = w * cos - dy * sin, uy = w * sin + dy * cos;
+            double vx = dx * cos - h * sin, vy = dx * sin + h * cos;
+            double x = Math.Max(0, -ux) + Math.Max(0, -vx);
+            double y = Math.Max(0, -uy) + Math.Max(0, -vy);
+            corners = new[] { new PointF((float)x, (float)y), new PointF((float)(x+ux), (float)(y+uy)),
+                              new PointF((float)(x+vx), (float)(y+vy)) };
+            Output = new Size((int)Math.Ceiling(Math.Abs(ux) + Math.Abs(vx) - 1e-7),
+                              (int)Math.Ceiling(Math.Abs(uy) + Math.Abs(vy) - 1e-7));
             Valid = Math.Abs(horizontal + vertical) < 90 && Output.Width <= 32767 &&
                     Output.Height <= 32767 && (long)Output.Width * Output.Height <= 32000000;
+            if (w == source.Width && h == source.Height && horizontal == 0 && vertical == 0 && angle % 90 == 0)
+                quarterTurns = ((int)(angle / 90) + 4) % 4;
+            Unchanged = quarterTurns == 0;
+        }
+
+        public void Preview(Graphics g, Bitmap sample, RectangleF area)
+        {
+            var points = new PointF[3];
+            for (int i = 0; i < points.Length; i++)
+                points[i] = new PointF(area.Left + corners[i].X * area.Width / Output.Width,
+                                       area.Top + corners[i].Y * area.Height / Output.Height);
+            g.FillRectangle(Brushes.White, area);
+            if (Math.Abs(points[1].X - points[0].X) + Math.Abs(points[1].Y - points[0].Y) < 0.01f) return;
+            var state = g.Save();
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            g.DrawImage(sample, points, new RectangleF(0, 0, sample.Width, sample.Height), GraphicsUnit.Pixel);
+            g.Restore(state);
         }
 
         public Bitmap Render(Bitmap source)
         {
             if (!Valid) throw new ArgumentException("Choose a smaller size or skew.");
+            if (quarterTurns >= 0)
+            {
+                var exact = (Bitmap)source.Clone();
+                try { exact.RotateFlip((RotateFlipType)quarterTurns); return exact; }
+                catch { exact.Dispose(); throw; }
+            }
             var result = new Bitmap(Output.Width, Output.Height, PixelFormat.Format24bppRgb);
             try
             {
