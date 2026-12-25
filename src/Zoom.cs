@@ -11,7 +11,8 @@ namespace Cut
         double zoom;
         int panX, panY;
         Point panStart;
-        bool panning, spaceDown;
+        bool panning, shiftDown;
+        bool PanModifier { get { return zoom > 0 && (shiftDown || (ModifierKeys & Keys.Shift) != 0); } }
 
         void DrawZoomButton(Graphics g, ToolButton b)
         {
@@ -34,7 +35,7 @@ namespace Cut
         {
             zoom = 0;
             panX = panY = 0;
-            panning = spaceDown = false;
+            panning = shiftDown = false;
             Invalidate();
         }
 
@@ -60,7 +61,7 @@ namespace Cut
 
         void ZoomAt(Point anchor, int direction)
         {
-            if (image == null || ink.Drawing || markHeld || labelBox != null || cropping || panning) return;
+            if (image == null || ink.Drawing || markHeld || labelBox != null || cropDragging || regionDragging || panning) return;
             Rectangle area = PreviewArea(), old = ImageRect();
             if (!Gfx.HasArea(old)) return;
             if (!OnImage(anchor)) anchor = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
@@ -82,29 +83,30 @@ namespace Cut
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if ((ModifierKeys & Keys.Control) != 0 && e.Delta != 0) ZoomAt(e.Location, Math.Sign(e.Delta));
+            if (e.Delta == 0 || capturing) return;
+            if (InStrip(e.Location)) { ScrollTabs(-Math.Sign(e.Delta)); return; }
+            if (e.Y >= ToolbarHeight + TabsHeight) ZoomAt(e.Location, Math.Sign(e.Delta));
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (labelBox == null && zoom > 0 && e.KeyCode == Keys.Space)
+            if (labelBox == null && zoom > 0 && e.KeyCode == Keys.ShiftKey && !ink.Drawing && !markHeld && !regionDragging)
             {
-                spaceDown = true;
+                shiftDown = true;
                 Cursor = Cursors.Hand;
-                e.SuppressKeyPress = true;
             }
         }
 
         protected override void OnKeyUp(KeyEventArgs e)
         {
             base.OnKeyUp(e);
-            if (e.KeyCode == Keys.Space) { spaceDown = false; Cursor = Cursors.Default; }
+            if (e.KeyCode == Keys.ShiftKey) { shiftDown = false; if (!panning) Cursor = Cursors.Default; }
         }
 
         protected override void OnDeactivate(EventArgs e)
         {
-            spaceDown = false;
+            shiftDown = false;
             base.OnDeactivate(e);
         }
 

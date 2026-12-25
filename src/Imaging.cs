@@ -78,6 +78,59 @@ namespace Cut
 
     internal static class ImageIO
     {
+        public const string OpenFilter = "Images|*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.tif;*.tiff|All files|*.*";
+
+        // Decode to an independent, editable bitmap. Disposing the stream
+        // releases Explorer's file immediately, including when a tab stays open.
+        public static Bitmap Decode(Stream stream, bool orient)
+        {
+            using (var source = Image.FromStream(stream, orient, false))
+            {
+                if (!(source is Bitmap) || (orient && (source.Width > 65535 || source.Height > 65535 ||
+                    (long)source.Width * source.Height > 100000000)))
+                    throw new InvalidDataException("Unsupported image or image too large.");
+                if (orient && Array.IndexOf(source.PropertyIdList, 0x112) >= 0)
+                {
+                    var v = source.GetPropertyItem(0x112).Value;
+                    int n = v.Length >= 2 ? BitConverter.ToUInt16(v, 0) : 0;
+                    // EXIF 2 through 8 include mirrored and transposed photos.
+                    var turns = new[] { 0, 0, 4, 2, 6, 5, 1, 7, 3 };
+                    if (n >= 2 && n < turns.Length) source.RotateFlip((RotateFlipType)turns[n]);
+                }
+                return EditableBitmap(source);
+            }
+        }
+
+        public static Bitmap EditableBitmap(Image source)
+        {
+            bool alpha = Image.IsAlphaPixelFormat(source.PixelFormat) || (source.Flags & (int)ImageFlags.HasAlpha) != 0;
+            var result = new Bitmap(source.Width, source.Height, alpha ? PixelFormat.Format32bppArgb : PixelFormat.Format24bppRgb);
+            try
+            {
+                using (Graphics g = Graphics.FromImage(result))
+                {
+                    g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                    g.DrawImage(source, new Rectangle(Point.Empty, source.Size), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
+                }
+                return result;
+            }
+            catch { result.Dispose(); throw; }
+        }
+
+        public static Bitmap ReadClipboard(IDataObject data)
+        {
+            if (data == null) return null;
+            var png = data.GetData("PNG", false) as Stream;
+            if (png != null)
+            {
+                try { if (png.CanSeek) png.Position = 0; return Decode(png, true); }
+                catch (ArgumentException) { }
+                catch (InvalidDataException) { }
+            }
+            var pixels = data.GetData(DataFormats.Bitmap) as Image;
+            return pixels == null ? null : EditableBitmap(pixels);
+        }
+
         public static string AutoFolder
         {
             get

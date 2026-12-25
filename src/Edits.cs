@@ -30,6 +30,17 @@ namespace Cut
         public bool CanUndo { get { return Ink.CanUndo || past.Count > 0; } }
         public bool CanRedo { get { return Ink.CanRedo || future.Count > 0; } }
 
+        public long BitmapBytes
+        {
+            get
+            {
+                long bytes = Image == null ? 0 : 4L * Image.Width * Image.Height;
+                foreach (var f in past) bytes += 4L * f.Image.Width * f.Image.Height;
+                foreach (var f in future) bytes += 4L * f.Image.Width * f.Image.Height;
+                return bytes;
+            }
+        }
+
         // Checkpoint frame references and copy only the ink histories we touch.
         // This keeps Cancel reversible even after Undo crosses a bitmap edit.
         Frame savedCurrent;
@@ -220,13 +231,14 @@ namespace Cut
                 try { exact.RotateFlip((RotateFlipType)quarterTurns); return exact; }
                 catch { exact.Dispose(); throw; }
             }
-            var result = new Bitmap(Output.Width, Output.Height, PixelFormat.Format24bppRgb);
+            bool alpha = Image.IsAlphaPixelFormat(source.PixelFormat);
+            var result = new Bitmap(Output.Width, Output.Height, alpha ? PixelFormat.Format32bppArgb : PixelFormat.Format24bppRgb);
             try
             {
                 using (var g = Graphics.FromImage(result))
                 using (var attrs = new ImageAttributes())
                 {
-                    g.Clear(Color.White);
+                    g.Clear(alpha ? Color.Transparent : Color.White);
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.PixelOffsetMode = PixelOffsetMode.Half;
                     attrs.SetWrapMode(WrapMode.TileFlipXY);

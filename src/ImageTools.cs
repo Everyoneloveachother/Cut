@@ -77,7 +77,7 @@ namespace Cut
             Cursor = Cursors.Default;
             LayoutButtons();
             Invalidate();
-            if (apply && crop.Size != image.Size) Transform(b => ScreenGrabber.Crop(b, crop));
+            if (apply && crop.Size != image.Size) Transform(b => b.Clone(crop, b.PixelFormat));
         }
 
         static int Limit(int n, int min, int max) { return Math.Max(min, Math.Min(n, max)); }

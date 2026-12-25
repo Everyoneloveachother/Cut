@@ -128,6 +128,17 @@ namespace Cut
             string extra = pos.Count > 2 ? pos[2] : null;
             switch (cmd)
             {
+                case "workspace":
+                    try
+                    {
+                        MainForm.CheckWorkspace(outPath, Demo(1400, 860));
+                        return 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        File.WriteAllText(outPath + ".error.txt", ex.ToString());
+                        return 1;
+                    }
                 case "editor":
                     try
                     {

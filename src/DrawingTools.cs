@@ -211,9 +211,9 @@ namespace Cut
                 case DrawingTool.Picker: return "Click a pixel to copy its HEX color";
                 case DrawingTool.Text: return labelBox == null ? "Click to edit   ·   Drag to move" : "Enter to place   ·   Esc to cancel";
                 case DrawingTool.Curve: return "Draw a line, then drag its points";
-                case DrawingTool.Rectangle: return "Shift for a square";
+                case DrawingTool.Rectangle: return "Hold Shift during drag for a square";
                 case DrawingTool.Arrow:
-                case DrawingTool.Line: return "Shift to snap to 45°";
+                case DrawingTool.Line: return "Hold Shift during drag to snap";
                 default: return "";
             }
         }
@@ -255,7 +255,7 @@ namespace Cut
             if (existing != null) labelBox.Text = existing.Text;
             var visible = Rectangle.Intersect(ImageRect(), PreviewArea());
             labelBox.Left = Limit(Math.Min(point.X, visible.Right - labelBox.Width), S(8), ClientSize.Width - labelBox.Width - S(8));
-            labelBox.Top = Limit(Math.Min(point.Y, visible.Bottom - labelBox.Height), ToolbarHeight + S(4), ClientSize.Height - labelBox.Height - S(6));
+            labelBox.Top = Limit(Math.Min(point.Y, visible.Bottom - labelBox.Height), ToolbarHeight + TabsHeight + S(4), ClientSize.Height - labelBox.Height - S(6));
             Controls.Add(labelBox);
             labelBox.Focus();
             if (existing != null) labelBox.SelectAll();

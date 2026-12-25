@@ -1,7 +1,7 @@
 # Installs Cut for the current user (no admin needed) and adds it to the Start menu,
 # so Win, then "c", then Enter opens it.
 #   .\install.ps1              install or update
-#   .\install.ps1 -Uninstall   remove the app and its Start menu entry (keeps your settings)
+#   .\install.ps1 -Uninstall   removes Cut, its shortcut and viewer registration (keeps tabs and settings)
 param([switch]$Uninstall)
 
 $ErrorActionPreference = 'Stop'
@@ -11,23 +11,22 @@ $dir = Join-Path $programs 'Cut'
 $target = Join-Path $dir 'Cut.exe'
 $shortcut = Join-Path $startMenu 'Cut.lnk'
 
-# Until 2026-12-05 the app was called Capture. Installing replaces that copy (see the end of this script).
-$oldDir = Join-Path $programs 'Capture'
-$oldTarget = Join-Path $oldDir 'Capture.exe'
-$oldShortcut = Join-Path $startMenu 'Capture.lnk'
-
-# Close a running copy so the file can be replaced.
-function Stop-App([string]$Name, [string]$Path) {
-    Get-Process -Name $Name -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $Path } |
-        ForEach-Object { $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(3000)) { $_.Kill() } }
-}
-Stop-App 'Cut' $target
+# Never force-terminate an editor that may still be writing its open tabs.
+$running = Get-Process -Name Cut -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target }
+if ($running) { throw 'Close Cut so it can save your tabs, then try again.' }
 
 if ($Uninstall) {
-    if (Test-Path $shortcut) { Remove-Item $shortcut -Force }
-    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
-    Write-Output "Cut removed."
+    if (Test-Path -LiteralPath $target) {
+        $unregister = Start-Process -FilePath $target -ArgumentList '--unregister-viewer' -WindowStyle Hidden -Wait -PassThru
+        if ($unregister.ExitCode -ne 0) { throw 'Could not unregister Cut.' }
+        Remove-Item -LiteralPath $target -Force
+    }
+    if (Test-Path -LiteralPath $shortcut) {
+        $shell = New-Object -ComObject WScript.Shell
+        if ($shell.CreateShortcut($shortcut).TargetPath -eq $target) { Remove-Item -LiteralPath $shortcut -Force }
+    }
+    if ((Test-Path -LiteralPath $dir) -and !(Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir }
+    Write-Output 'Cut removed. Open tabs and settings were kept.'
     return
 }
 
@@ -35,36 +34,30 @@ $source = Join-Path $PSScriptRoot 'bin\Cut.exe'
 if (-not (Test-Path $source)) { throw "Build first: .\build.ps1" }
 
 New-Item -ItemType Directory -Force $dir | Out-Null
-Copy-Item $source $target -Force
+$staged = Join-Path $dir ("Cut-" + [Guid]::NewGuid().ToString("N") + ".tmp")
+try {
+    Copy-Item -LiteralPath $source -Destination $staged
+    if ((Get-FileHash -LiteralPath $staged).Hash -ne (Get-FileHash -LiteralPath $source).Hash) { throw "Copy failed." }
+    if (Test-Path -LiteralPath $target) {
+        [IO.File]::Replace($staged, $target, [NullString]::Value)
+    } else {
+        [IO.File]::Move($staged, $target)
+    }
+} finally {
+    if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
+}
+$registration = Start-Process -FilePath $target -ArgumentList '--register-viewer' -WindowStyle Hidden -Wait -PassThru
+if ($registration.ExitCode -ne 0) { throw 'Could not register Cut as an available image viewer.' }
 
 $shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut($shortcut)
 $link.TargetPath = $target
 $link.WorkingDirectory = $dir
 $link.IconLocation = "$target,0"
-$link.Description = 'Capture a part of your screen'
+$link.Description = 'View, capture and edit images'
 $link.Save()
 
 Write-Output "Installed $target"
 Write-Output "Start menu entry: $shortcut"
 
-# Old name: carry the settings over, then remove the old copy and its Start menu entry.
-# Only the app's own exe and a shortcut pointing at it are removed.
-$oldSettings = Join-Path $env:APPDATA 'Capture'
-$newSettings = Join-Path $env:APPDATA 'Cut'
-if ((Test-Path $oldSettings) -and -not (Test-Path $newSettings)) {
-    Move-Item $oldSettings $newSettings
-    Write-Output "Settings moved to $newSettings"
-}
-if (Test-Path $oldShortcut) {
-    if ($shell.CreateShortcut($oldShortcut).TargetPath -eq $oldTarget) {
-        Remove-Item $oldShortcut -Force
-        Write-Output "Removed old Start menu entry: $oldShortcut"
-    }
-}
-if (Test-Path $oldTarget) {
-    Stop-App 'Capture' $oldTarget
-    Remove-Item $oldTarget -Force
-    if (-not (Get-ChildItem -LiteralPath $oldDir -Force)) { Remove-Item $oldDir -Force }
-    Write-Output "Removed old copy: $oldTarget"
-}
+Write-Output "To choose file types, use Default image viewer in Cut's More menu."
